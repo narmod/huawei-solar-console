@@ -341,7 +341,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConsoleConfigEntry) -> b
             hass,
             frontend_url_path=PANEL_URL_PATH,
             webcomponent_name=PANEL_COMPONENT,
-            sidebar_title="Onduleur",
+            # Sidebar title in the server language (French or English).
+            sidebar_title=tr(lang_of(hass.config.language), "Onduleur"),
             sidebar_icon="mdi:solar-power-variant",
             module_url=f"{PANEL_STATIC_URL}/{PANEL_FILE}?v={VERSION}",
             require_admin=True,

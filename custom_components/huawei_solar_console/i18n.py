@@ -201,4 +201,5 @@ EN: dict[str, str] = {
     "Premier relevé de santé batterie": "First battery health record",
     "Décharge max à 0 W en ce moment (sans doute une automatisation pendant les heures creuses) : simulée à {max} W.":
         "Maximum discharge is 0 W right now (probably an automation during off-peak hours): simulated at {max} W.",
+    "Onduleur": "Inverter",
 }
