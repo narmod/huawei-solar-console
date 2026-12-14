@@ -20,7 +20,9 @@ jobs:
       - uses: hacs/action@main
         with:
           category: integration
-          ignore: brands
+          # description and topics are GitHub repository settings, only needed to be
+          # listed in the HACS default store (custom repository install works without).
+          ignore: brands description topics
 
   tests:
     runs-on: ubuntu-latest
