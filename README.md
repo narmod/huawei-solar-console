@@ -2,6 +2,8 @@
 
 *Français ci-dessous · English below*
 
+> **Statut : expérimental (v0.1).** Testé avec des données simulées, pas encore sur un vrai onduleur.
+
 Une console « façon app SUN2000 » dans Home Assistant pour les onduleurs Huawei SUN2000 et les batteries LUNA2000.
 Elle **s'appuie sur l'intégration [Huawei Solar](https://github.com/wlcrs/huawei_solar)** et n'ouvre aucune connexion Modbus en plus : l'onduleur n'en accepte qu'une.
 
