@@ -1,0 +1,126 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Huawei inverter console",
+        "description": "Pick the Huawei Solar inverter to follow. If an automation already drives the battery, choose the switch that enables it: it is paused during a restore.",
+        "data": {
+          "huawei_entry_id": "Huawei Solar inverter",
+          "pause_entity": "Automatic control switch (optional)"
+        }
+      }
+    },
+    "abort": {
+      "no_huawei_solar": "Install and set up the Huawei Solar integration first.",
+      "already_configured": "This inverter already has a console."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Huawei inverter console",
+        "data": {
+          "pause_entity": "Automatic control switch (optional)"
+        }
+      }
+    }
+  },
+  "entity": {
+    "sensor": {
+      "active_alarms": {
+        "name": "Active alarms"
+      },
+      "optimizers": {
+        "name": "Optimizers"
+      },
+      "last_backup": {
+        "name": "Last settings backup"
+      },
+      "differences": {
+        "name": "Differences from last backup"
+      }
+    }
+  },
+  "services": {
+    "backup": {
+      "name": "Back up settings",
+      "description": "Stores the current inverter and battery settings, with the date.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Console",
+          "description": "Only needed with several inverters."
+        },
+        "label": {
+          "name": "Label",
+          "description": "Free name for the backup."
+        }
+      }
+    },
+    "restore": {
+      "name": "Restore settings",
+      "description": "Writes back a backup. Only differing settings are written, then the inverter is read again.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Console",
+          "description": "Only needed with several inverters."
+        },
+        "backup_id": {
+          "name": "Backup",
+          "description": "Backup id; the latest when empty."
+        },
+        "dry_run": {
+          "name": "Dry run",
+          "description": "Show what would be written, without writing."
+        }
+      }
+    },
+    "list_backups": {
+      "name": "List backups",
+      "description": "Returns the backups and how many settings differ for each.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Console",
+          "description": "Only needed with several inverters."
+        }
+      }
+    },
+    "delete_backup": {
+      "name": "Delete a backup",
+      "description": "Deletes a backup.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Console",
+          "description": "Only needed with several inverters."
+        },
+        "backup_id": {
+          "name": "Backup",
+          "description": "Backup id."
+        }
+      }
+    },
+    "set_tou_periods": {
+      "name": "Set TOU periods",
+      "description": "Checks the format, backs up the settings, then writes the new charge/discharge periods.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Console",
+          "description": "Only needed with several inverters."
+        },
+        "periods": {
+          "name": "Periods",
+          "description": "One per line: HH:MM-HH:MM/days/+ (charge) or - (discharge), 1 = Monday."
+        }
+      }
+    },
+    "search_optimizers": {
+      "name": "Search optimizers (coming)",
+      "description": "Reserved: not available yet.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Console",
+          "description": "Only needed with several inverters."
+        }
+      }
+    }
+  }
+}

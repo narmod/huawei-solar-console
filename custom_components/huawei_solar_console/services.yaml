@@ -1,0 +1,63 @@
+backup:
+  fields:
+    config_entry_id:
+      selector:
+        config_entry:
+          integration: huawei_solar_console
+    label:
+      example: "Avant l'hiver"
+      selector:
+        text:
+
+restore:
+  fields:
+    config_entry_id:
+      selector:
+        config_entry:
+          integration: huawei_solar_console
+    backup_id:
+      example: "a1b2c3d4"
+      selector:
+        text:
+    dry_run:
+      default: false
+      selector:
+        boolean:
+
+list_backups:
+  fields:
+    config_entry_id:
+      selector:
+        config_entry:
+          integration: huawei_solar_console
+
+delete_backup:
+  fields:
+    config_entry_id:
+      selector:
+        config_entry:
+          integration: huawei_solar_console
+    backup_id:
+      required: true
+      selector:
+        text:
+
+set_tou_periods:
+  fields:
+    config_entry_id:
+      selector:
+        config_entry:
+          integration: huawei_solar_console
+    periods:
+      required: true
+      example: "00:56-06:56/1234567/+\n14:56-16:56/1234567/+"
+      selector:
+        text:
+          multiline: true
+
+search_optimizers:
+  fields:
+    config_entry_id:
+      selector:
+        config_entry:
+          integration: huawei_solar_console

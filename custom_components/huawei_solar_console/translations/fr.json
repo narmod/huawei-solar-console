@@ -1,0 +1,126 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Console onduleur Huawei",
+        "description": "Choisis l'onduleur Huawei Solar à suivre. Si une automatisation pilote déjà la batterie, indique l'interrupteur qui l'active : il sera mis en pause pendant une restauration.",
+        "data": {
+          "huawei_entry_id": "Onduleur Huawei Solar",
+          "pause_entity": "Interrupteur de la gestion automatique (facultatif)"
+        }
+      }
+    },
+    "abort": {
+      "no_huawei_solar": "Installe et configure d'abord l'intégration Huawei Solar.",
+      "already_configured": "Cet onduleur a déjà sa console."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Console onduleur Huawei",
+        "data": {
+          "pause_entity": "Interrupteur de la gestion automatique (facultatif)"
+        }
+      }
+    }
+  },
+  "entity": {
+    "sensor": {
+      "active_alarms": {
+        "name": "Alarmes actives"
+      },
+      "optimizers": {
+        "name": "Optimiseurs"
+      },
+      "last_backup": {
+        "name": "Dernière sauvegarde des réglages"
+      },
+      "differences": {
+        "name": "Écarts avec la dernière sauvegarde"
+      }
+    }
+  },
+  "services": {
+    "backup": {
+      "name": "Sauvegarder les réglages",
+      "description": "Enregistre les réglages actuels de l'onduleur et de la batterie, avec la date.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Console",
+          "description": "À préciser seulement s'il y a plusieurs onduleurs."
+        },
+        "label": {
+          "name": "Nom",
+          "description": "Nom libre de la sauvegarde."
+        }
+      }
+    },
+    "restore": {
+      "name": "Restaurer des réglages",
+      "description": "Remet les réglages d'une sauvegarde. Seuls les réglages différents sont écrits, puis l'onduleur est relu.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Console",
+          "description": "À préciser seulement s'il y a plusieurs onduleurs."
+        },
+        "backup_id": {
+          "name": "Sauvegarde",
+          "description": "Identifiant de la sauvegarde ; la plus récente si vide."
+        },
+        "dry_run": {
+          "name": "Simulation",
+          "description": "Montre ce qui serait écrit, sans rien écrire."
+        }
+      }
+    },
+    "list_backups": {
+      "name": "Lister les sauvegardes",
+      "description": "Renvoie les sauvegardes et le nombre d'écarts de chacune.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Console",
+          "description": "À préciser seulement s'il y a plusieurs onduleurs."
+        }
+      }
+    },
+    "delete_backup": {
+      "name": "Supprimer une sauvegarde",
+      "description": "Supprime une sauvegarde.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Console",
+          "description": "À préciser seulement s'il y a plusieurs onduleurs."
+        },
+        "backup_id": {
+          "name": "Sauvegarde",
+          "description": "Identifiant de la sauvegarde."
+        }
+      }
+    },
+    "set_tou_periods": {
+      "name": "Modifier les périodes TOU",
+      "description": "Vérifie le format, sauvegarde les réglages, puis écrit les nouvelles périodes de charge et décharge.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Console",
+          "description": "À préciser seulement s'il y a plusieurs onduleurs."
+        },
+        "periods": {
+          "name": "Périodes",
+          "description": "Une période par ligne : HH:MM-HH:MM/jours/+ (charge) ou - (décharge), 1 = lundi."
+        }
+      }
+    },
+    "search_optimizers": {
+      "name": "Rechercher les optimiseurs (bientôt)",
+      "description": "Réservé : pas encore disponible.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Console",
+          "description": "À préciser seulement s'il y a plusieurs onduleurs."
+        }
+      }
+    }
+  }
+}
