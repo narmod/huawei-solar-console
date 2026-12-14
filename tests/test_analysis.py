@@ -215,3 +215,21 @@ def test_simulate_cost_uses_hourly_prices():
     expected = sum(h["import"] * p for h, p in zip(result["hours"], prices))
     assert abs(result["cost"] - expected) < 0.01
     assert analysis.simulate(LOAD, PV, settings)["cost"] is None
+
+
+def test_kind_price_ignores_mixed_hours():
+    """A mixed hour full of off-peak grid charging must not lower the peak price."""
+    from custom_components.huawei_solar_console.insights import _kind_price
+
+    share = [0.0] * 24
+    share[1:6] = [1.0] * 5
+    share[6] = 0.93  # 06:00-06:56 off-peak, then peak
+    kwh = [0.0] * 24
+    cost = [0.0] * 24
+    for h in range(1, 6):
+        kwh[h], cost[h] = 4.0, 4.0 * 0.1589
+    kwh[6], cost[6] = 3.0, 3.0 * 0.1589  # almost all bought off-peak
+    for h in range(7, 24):
+        kwh[h], cost[h] = 0.1, 0.1 * 0.2142
+    assert abs(_kind_price(cost, kwh, share, False, 0.17) - 0.2142) < 1e-9
+    assert abs(_kind_price(cost, kwh, share, True, 0.17) - 0.1589) < 1e-9

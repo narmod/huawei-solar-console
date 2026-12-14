@@ -447,12 +447,8 @@ class Insights:
                     # with a battery, little is bought in some peak hours, so a
                     # per-hour price would be unreliable there.
                     share = [hc_fraction(h, hc) for h in range(24)]
-                    hc_cost = sum(cost_h[h] * share[h] for h in range(24))
-                    hc_kwh = sum(kwh_h[h] * share[h] for h in range(24))
-                    hp_cost = sum(cost_h[h] * (1 - share[h]) for h in range(24))
-                    hp_kwh = sum(kwh_h[h] * (1 - share[h]) for h in range(24))
-                    price_hc = hc_cost / hc_kwh if hc_kwh >= 1 else price
-                    price_hp = hp_cost / hp_kwh if hp_kwh >= 1 else price
+                    price_hc = _kind_price(cost_h, kwh_h, share, True, price)
+                    price_hp = _kind_price(cost_h, kwh_h, share, False, price)
                     hourly_price = [share[h] * price_hc + (1 - share[h]) * price_hp for h in range(24)]
                 else:
                     # An hour with almost no purchase has no reliable price: use the average.
@@ -668,3 +664,25 @@ class Insights:
             "hc_error": hc_error,
         }
 
+
+def _kind_price(cost_h: list[float], kwh_h: list[float], share: list[float], off_peak: bool, fallback: float) -> float:
+    """Average price paid in off-peak (or peak) hours.
+
+    Only the hours that are entirely of that kind are used: an hour that
+    holds the start or end of an off-peak period (e.g. 06:00-06:56 off-peak,
+    then peak) mixes both prices, and with a battery charging from the grid
+    most of its energy is off-peak. Counting part of it as peak would pull
+    the peak price towards the off-peak one. When the pure hours bought too
+    little (under 1 kWh), the mixed hours are added, weighted by their share.
+    """
+    def weight(h: int) -> float:
+        return share[h] if off_peak else 1 - share[h]
+
+    pure = [h for h in range(24) if weight(h) == 1]
+    cost = sum(cost_h[h] for h in pure)
+    kwh = sum(kwh_h[h] for h in pure)
+    if kwh >= 1:
+        return cost / kwh
+    cost = sum(cost_h[h] * weight(h) for h in range(24))
+    kwh = sum(kwh_h[h] * weight(h) for h in range(24))
+    return cost / kwh if kwh >= 1 else fallback
