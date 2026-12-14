@@ -7,6 +7,26 @@
 // - sensitive actions (feed-in limit) ask to type a word, not just click OK.
 const DOMAIN = "huawei_solar_console";
 
+// ---------------------------------------------------------------- languages
+// The panel follows the language of the Home Assistant user profile: French for
+// any French locale, English otherwise. Strings are written in French in the
+// code and looked up in EN (bottom of this file); a missing entry shows French.
+// To add a language: add a dictionary like EN and a branch in setLanguage().
+let LANG = "fr";
+let DICT = null;
+const setLanguage = (hass) => {
+  const language = (hass?.locale?.language || hass?.language || "en").toLowerCase();
+  LANG = language.startsWith("fr") ? "fr" : "en";
+  DICT = LANG === "fr" ? null : EN;
+};
+// t("Texte {n}", { n: 3 }) -> translated text with placeholders filled.
+const t = (text, vars = {}) => {
+  const template = (DICT && DICT[text]) || text;
+  return template.replace(/\{(\w+)\}/g, (m, k) => (k in vars ? String(vars[k]) : m));
+};
+const dateLocale = () => (LANG === "fr" ? "fr-FR" : undefined);
+const fmtDate = (v) => new Date(v).toLocaleString(dateLocale());
+
 const TABS = [
   ["identity", "Identité"],
   ["battery", "Batterie & puissances"],
@@ -100,7 +120,8 @@ const RESET_STEPS = [
   },
 ];
 
-const fmtRaw = (v) => (v === null || v === undefined ? "illisible" : String(v));
+const fmtRaw = (v) => (v === null || v === undefined ? t("illisible") : String(v));
+const modeLabel = (v) => (MODE_LABELS[v] ? t(MODE_LABELS[v]) : v);
 
 const esc = (v) =>
   String(v ?? "—").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
@@ -125,6 +146,7 @@ class HuaweiSolarConsolePanel extends HTMLElement {
   set hass(hass) {
     const first = !this._hass;
     this._hass = hass;
+    setLanguage(hass);
     if (first) this._load();
     const now = Date.now();
     const editing = this.shadowRoot.activeElement && ["INPUT", "SELECT", "TEXTAREA"].includes(this.shadowRoot.activeElement.tagName);
@@ -166,9 +188,9 @@ class HuaweiSolarConsolePanel extends HTMLElement {
   }
 
   _extraStatus(kind, label) {
-    if (this._extra[kind] === "loading") return `<p>Lecture de l'onduleur… (quelques secondes)</p>`;
+    if (this._extra[kind] === "loading") return `<p>${esc(t("Lecture de l'onduleur… (quelques secondes)"))}</p>`;
     if (this._extra.errors[kind]) return `<p class="warn">${esc(this._extra.errors[kind])}</p>`;
-    if (!this._extra[kind]) return `<p class="muted">${esc(label)}</p>`;
+    if (!this._extra[kind]) return `<p class="muted">${esc(t(label))}</p>`;
     return "";
   }
 
@@ -180,17 +202,18 @@ class HuaweiSolarConsolePanel extends HTMLElement {
     const s = this._state(entityId);
     if (!s) return "—";
     const unit = withUnit ? s.attributes.unit_of_measurement || "" : "";
-    return `${MODE_LABELS[s.state] || s.state}${unit ? " " + unit : ""}`;
+    return `${MODE_LABELS[s.state] ? t(MODE_LABELS[s.state]) : s.state}${unit ? " " + unit : ""}`;
   }
 
+  // Row label is translated here; values are shown as they are.
   _row(label, value) {
-    return `<tr><th>${esc(label)}</th><td>${esc(value)}</td></tr>`;
+    return `<tr><th>${esc(t(label))}</th><td>${esc(value)}</td></tr>`;
   }
 
   _autoWarning() {
     const pause = this._info?.pause_entity;
     if (!pause || this._state(pause)?.state !== "on") return "";
-    return `<p class="warn">⚠️ La gestion automatique (${esc(pause)}) est active : elle peut réécrire le mode, la décharge max et la cible de charge réseau.</p>`;
+    return `<p class="warn">⚠️ ${esc(t("La gestion automatique ({entity}) est active : elle peut réécrire le mode, la décharge max et la cible de charge réseau.", { entity: pause }))}</p>`;
   }
 
   // ------------------------------------------------------------------ tabs
@@ -201,7 +224,7 @@ class HuaweiSolarConsolePanel extends HTMLElement {
     const inv = i.inverter || {};
     const opt = i.optimizers[0];
     return `
-      <div class="card"><h2>Onduleur</h2><table>
+      <div class="card"><h2>${esc(t("Onduleur"))}</h2><table>
         ${this._row("Modèle", inv.model)}
         ${this._row("N° de série", inv.serial)}
         ${this._row("Firmware onduleur", inv.firmware)}
@@ -212,7 +235,7 @@ class HuaweiSolarConsolePanel extends HTMLElement {
         ${this._row("Verrouillage", this._val(d.state_2_0))}
         ${this._row("Démarrage", this._val(d.startup_time))}
       </table></div>
-      <div class="card"><h2>En ce moment</h2><table>
+      <div class="card"><h2>${esc(t("En ce moment"))}</h2><table>
         ${this._row("Solaire (entrée DC)", this._val(d.input_power))}
         ${this._row("Sortie AC", this._val(d.active_power))}
         ${this._row("Production du jour", this._val(d.daily_yield_energy))}
@@ -222,7 +245,7 @@ class HuaweiSolarConsolePanel extends HTMLElement {
         ${this._row("Alarmes", this._val(d.alarms))}
       </table></div>
       ${this._clockCard()}
-      <p class="muted">Huawei Solar Console v${esc(i.version)} · lecture et écriture via l'intégration Huawei Solar (une seule connexion Modbus).</p>`;
+      <p class="muted">Huawei Solar Console v${esc(i.version)} · ${esc(t("lecture et écriture via l'intégration Huawei Solar (une seule connexion Modbus)."))}</p>`;
   }
 
   _clockCard() {
@@ -232,20 +255,24 @@ class HuaweiSolarConsolePanel extends HTMLElement {
       const drift = c.drift_seconds === null ? "—" : `${Math.round(c.drift_seconds)} s`;
       const icon = { ok: "✅", warn: "⚠️", bad: "❌", unknown: "" }[c.status];
       body = `<table>
-        ${this._row("Heure de l'onduleur", c.inverter_time ? new Date(c.inverter_time).toLocaleString("fr-FR") : "illisible")}
+        ${this._row("Heure de l'onduleur", c.inverter_time ? fmtDate(c.inverter_time) : t("illisible"))}
         ${this._row("Écart avec Home Assistant", `${icon} ${drift}`)}
-        ${this._row("Fuseau de l'onduleur", c.time_zone_minutes === undefined || c.time_zone_minutes === null ? "illisible" : `UTC${c.time_zone_minutes >= 0 ? "+" : ""}${c.time_zone_minutes / 60} h`)}
+        ${this._row("Fuseau de l'onduleur", c.time_zone_minutes === undefined || c.time_zone_minutes === null ? t("illisible") : `UTC${c.time_zone_minutes >= 0 ? "+" : ""}${c.time_zone_minutes / 60} h`)}
         ${this._row("Fuseau de Home Assistant (hors heure d'été)", `UTC${c.ha_offset_minutes >= 0 ? "+" : ""}${c.ha_offset_minutes / 60} h`)}
       </table>
-      ${c.time_zone_minutes !== c.ha_offset_minutes && c.time_zone_minutes !== null ? `<p><button id="tz-apply" data-min="${c.ha_offset_minutes}">Mettre le fuseau de l'onduleur à UTC${c.ha_offset_minutes >= 0 ? "+" : ""}${c.ha_offset_minutes / 60} h</button></p>` : ""}
-      <p class="muted">L'heure elle-même est remise à l'heure par le dongle / FusionSolar ; la console ne règle que le fuseau. Le fuseau comparé est le décalage standard, hors heure d'été.</p>`;
+      ${c.time_zone_minutes !== c.ha_offset_minutes && c.time_zone_minutes !== null ? `<p><button id="tz-apply" data-min="${c.ha_offset_minutes}">${esc(t("Mettre le fuseau de l'onduleur à {tz}", { tz: `UTC${c.ha_offset_minutes >= 0 ? "+" : ""}${c.ha_offset_minutes / 60} h` }))}</button></p>` : ""}
+      <p class="muted">${esc(t("L'heure elle-même est remise à l'heure par le dongle / FusionSolar ; la console ne règle que le fuseau. Le fuseau comparé est le décalage standard, hors heure d'été."))}</p>`;
     }
-    return `<div class="card"><h2>Heure de l'onduleur</h2>${body}<p><button id="clock-read">Lire l'heure</button></p></div>`;
+    return `<div class="card"><h2>${esc(t("Heure de l'onduleur"))}</h2>${body}<p><button id="clock-read">${esc(t("Lire l'heure"))}</button></p></div>`;
+  }
+
+  _label(setting) {
+    return LANG === "fr" ? setting.label : setting.label_en || setting.label;
   }
 
   _control(setting) {
     const s = this._state(setting.entity_id);
-    if (!s) return this._row(setting.label, "indisponible");
+    if (!s) return `<tr><th>${esc(this._label(setting))}</th><td>${esc(t("indisponible"))}</td></tr>`;
     const id = esc(setting.entity_id);
     const key = esc(setting.key);
     let input;
@@ -254,12 +281,12 @@ class HuaweiSolarConsolePanel extends HTMLElement {
       input = `<input type="number" data-key="${key}" data-domain="number" min="${a.min}" max="${a.max}" step="${a.step}" value="${esc(s.state)}"> ${esc(a.unit_of_measurement || "")}`;
     } else if (setting.domain === "select") {
       input = `<select data-key="${key}" data-domain="select">${(s.attributes.options || [])
-        .map((o) => `<option value="${esc(o)}" ${o === s.state ? "selected" : ""}>${esc(MODE_LABELS[o] || o)}</option>`)
+        .map((o) => `<option value="${esc(o)}" ${o === s.state ? "selected" : ""}>${esc(MODE_LABELS[o] ? t(MODE_LABELS[o]) : o)}</option>`)
         .join("")}</select>`;
     } else {
-      input = `<select data-key="${key}" data-domain="switch"><option value="on" ${s.state === "on" ? "selected" : ""}>Activé</option><option value="off" ${s.state === "off" ? "selected" : ""}>Désactivé</option></select>`;
+      input = `<select data-key="${key}" data-domain="switch"><option value="on" ${s.state === "on" ? "selected" : ""}>${esc(t("Activé"))}</option><option value="off" ${s.state === "off" ? "selected" : ""}>${esc(t("Désactivé"))}</option></select>`;
     }
-    return `<tr><th>${esc(setting.label)}</th><td>${input} <button class="apply" data-key="${key}" data-entity="${id}">Appliquer</button></td></tr>`;
+    return `<tr><th>${esc(this._label(setting))}</th><td>${input} <button class="apply" data-key="${key}" data-entity="${id}">${esc(t("Appliquer"))}</button></td></tr>`;
   }
 
   _battery() {
@@ -267,38 +294,37 @@ class HuaweiSolarConsolePanel extends HTMLElement {
       "peak_shaving_soc", "max_charging_power", "grid_charging_power", "max_discharging_power", "active_power_derating"];
     const settings = this._info.settings.filter((s) => keys.includes(s.key));
     return `${this._autoWarning()}
-      <div class="card"><h2>Réglages batterie et puissances</h2><table>${settings.map((s) => this._control(s)).join("")}</table>
-      <p class="muted">Chaque écriture demande une confirmation, est vérifiée par rapport aux limites de l'onduleur et notée dans le journal.</p></div>
+      <div class="card"><h2>${esc(t("Réglages batterie et puissances"))}</h2><table>${settings.map((s) => this._control(s)).join("")}</table>
+      <p class="muted">${esc(t("Chaque écriture demande une confirmation, est vérifiée par rapport aux limites de l'onduleur et notée dans le journal."))}</p></div>
       ${this._forceCard()}`;
   }
 
   _forceCard() {
     const d = this._info.display;
-    return `<div class="card"><h2>Charge / décharge forcée</h2>
+    return `<div class="card"><h2>${esc(t("Charge / décharge forcée"))}</h2>
       <table>
         ${this._row("En cours", this._val(d.forcible_charge_summary))}
         ${this._row("Batterie", this._val(d.storage_state_of_capacity))}
       </table>
       <p>
-        <select id="force-action"><option value="charge">Charger</option><option value="discharge">Décharger</option></select>
-        à <input type="number" id="force-power" min="100" step="100" value="3000"> W
-        <select id="force-until"><option value="soc">jusqu'à un SOC de</option><option value="duration">pendant (minutes)</option></select>
+        <select id="force-action"><option value="charge">${esc(t("Charger"))}</option><option value="discharge">${esc(t("Décharger"))}</option></select>
+        ${esc(t("à"))} <input type="number" id="force-power" min="100" step="100" value="3000"> W
+        <select id="force-until"><option value="soc">${esc(t("jusqu'à un SOC de"))}</option><option value="duration">${esc(t("pendant (minutes)"))}</option></select>
         <input type="number" id="force-value" min="1" max="1440" value="95">
       </p>
-      <p><button id="force-start">Lancer</button> <button id="force-stop" class="delete">Arrêter</button></p>
-      <p class="muted">Garde-fous : la puissance ne peut pas dépasser la puissance max réglée ; une décharge ne peut pas viser un SOC sous le SOC de fin de décharge.
-      La charge depuis le réseau reste plafonnée par l'onduleur (souvent 3 kW). Si une gestion automatique est active, elle peut arrêter la commande au prochain changement d'heures creuses / pleines.</p></div>`;
+      <p><button id="force-start">${esc(t("Lancer"))}</button> <button id="force-stop" class="danger">${esc(t("Arrêter"))}</button></p>
+      <p class="muted">${esc(t("Garde-fous : la puissance ne peut pas dépasser la puissance max réglée ; une décharge ne peut pas viser un SOC sous le SOC de fin de décharge. La charge depuis le réseau reste plafonnée par l'onduleur (souvent 3 kW). Si une gestion automatique est active, elle peut arrêter la commande au prochain changement d'heures creuses / pleines."))}</p></div>`;
   }
 
   _packs() {
     const b = this._extra.battery;
     if (!b || b === "loading" || this._extra.errors.battery) {
       if (!b && !this._extra.errors.battery) setTimeout(() => this._read("battery", "battery"), 0);
-      return `<div class="card"><h2>Modules batterie</h2>${this._extraStatus("battery", "")}<p><button id="battery-read">Relire</button></p></div>`;
+      return `<div class="card"><h2>${esc(t("Modules batterie"))}</h2>${this._extraStatus("battery", "")}<p><button id="battery-read">${esc(t("Relire"))}</button></p></div>`;
     }
     const fmt = (v) => (v === null || v === undefined ? "—" : String(v).replace(/^HUAWEI_/, ""));
     const units = b.units
-      .map((u) => `<div class="card"><h2>Batterie ${u.unit} ${u.configured ? "· " + esc(fmt(u.product_model)) : "· emplacement libre"}</h2>
+      .map((u) => `<div class="card"><h2>${esc(t("Batterie {n}", { n: u.unit }))} ${u.configured ? "· " + esc(fmt(u.product_model)) : "· " + esc(t("emplacement libre"))}</h2>
         ${u.configured ? `<table>
           ${this._row("N° de série", fmt(u.serial_number))}
           ${this._row("Logiciel / BMS", fmt(u.software_version) + " / " + fmt(u.bms_version))}
@@ -308,45 +334,43 @@ class HuaweiSolarConsolePanel extends HTMLElement {
           ${this._row("Température", fmt(u.battery_temperature) + " °C")}
           ${this._row("Total chargé / déchargé", fmt(u.total_charge) + " / " + fmt(u.total_discharge) + " kWh")}
         </table>
-        <table class="grid"><tr><th>Module</th><th>N° de série</th><th>Firmware</th><th>État</th><th>SOC</th><th>Temp. max</th></tr>
-          ${u.packs.map((p) => `<tr class="${p.configured ? "" : "muted"}"><td>${p.pack}</td><td>${esc(p.configured ? fmt(p.serial_number) : "libre")}</td><td>${esc(fmt(p.firmware_version))}</td>
+        <table class="grid"><tr><th>${esc(t("Module"))}</th><th>${esc(t("N° de série"))}</th><th>Firmware</th><th>${esc(t("État"))}</th><th>SOC</th><th>${esc(t("Temp. max"))}</th></tr>
+          ${u.packs.map((p) => `<tr class="${p.configured ? "" : "muted"}"><td>${p.pack}</td><td>${esc(p.configured ? fmt(p.serial_number) : t("libre"))}</td><td>${esc(fmt(p.firmware_version))}</td>
             <td>${esc(fmt(p.working_status))}</td><td>${esc(fmt(p.state_of_capacity))}</td><td>${esc(fmt(p.maximum_temperature))}</td></tr>`).join("")}
-        </table>` : "<p class='muted'>Aucune batterie déclarée ici.</p>"}</div>`)
+        </table>` : `<p class='muted'>${esc(t("Aucune batterie déclarée ici."))}</p>`}</div>`)
       .join("");
-    return `<div class="card"><h2>Synthèse</h2><ul>${b.notes.map((n) => `<li>${esc(n)}</li>`).join("")}</ul>
-        <p class="muted">${b.total_packs} module(s) déclaré(s). ${b.unreadable ? b.unreadable + " valeur(s) non fournie(s) par l'onduleur (normal pour les emplacements vides)." : ""}</p>
-        <p><button id="battery-read">Relire</button></p></div>
+    return `<div class="card"><h2>${esc(t("Synthèse"))}</h2><ul>${b.notes.map((n) => `<li>${esc(n)}</li>`).join("")}</ul>
+        <p class="muted">${esc(t("{n} module(s) déclaré(s).", { n: b.total_packs }))} ${b.unreadable ? esc(t("{n} valeur(s) non fournie(s) par l'onduleur (normal pour les emplacements vides).", { n: b.unreadable })) : ""}</p>
+        <p><button id="battery-read">${esc(t("Relire"))}</button></p></div>
       ${units}
       ${this._wizard(b)}`;
   }
 
   _wizard(b) {
     const steps = `<ol>
-      <li><b>Compatibilité</b> : même gamme LUNA2000 que la batterie en place (ne pas mélanger S0 et S1), 3 modules au plus par module de puissance. Une tour pleine demande une 2e batterie complète.</li>
-      <li><b>Installation physique</b> par un électricien, onduleur et batterie <b>éteints</b> selon le guide Huawei (DC, AC et interrupteur de la batterie).</li>
-      <li><b>Mise à jour</b> : le firmware des nouveaux modules doit être compatible (l'onduleur l'aligne souvent tout seul au démarrage, sinon via FusionSolar).</li>
-      <li><b>Redémarrage</b>, puis bouton <b>Relire</b> ci-dessus : si l'onduleur a reconnu tout seul la batterie, il n'y a rien d'autre à faire.</li>
-      <li>Sinon, <b>déclaration</b> : de préférence avec l'app SUN2000 (Maintenance › Gestion des sous-appareils › Ajouter). Le mode expert ci-dessous le fait depuis Home Assistant.</li>
-      <li><b>Après</b> : sauvegarde des réglages, vérifie la puissance de charge max, le SOC et la capacité dans l'onglet Batterie & puissances.</li>
+      <li>${t("<b>Compatibilité</b> : même gamme LUNA2000 que la batterie en place (ne pas mélanger S0 et S1), 3 modules au plus par module de puissance. Une tour pleine demande une 2e batterie complète.")}</li>
+      <li>${t("<b>Installation physique</b> par un électricien, onduleur et batterie <b>éteints</b> selon le guide Huawei (DC, AC et interrupteur de la batterie).")}</li>
+      <li>${t("<b>Mise à jour</b> : le firmware des nouveaux modules doit être compatible (l'onduleur l'aligne souvent tout seul au démarrage, sinon via FusionSolar).")}</li>
+      <li>${t("<b>Redémarrage</b>, puis bouton <b>Relire</b> ci-dessus : si l'onduleur a reconnu tout seul la batterie, il n'y a rien d'autre à faire.")}</li>
+      <li>${t("Sinon, <b>déclaration</b> : de préférence avec l'app SUN2000 (Maintenance › Gestion des sous-appareils › Ajouter). Le mode expert ci-dessous le fait depuis Home Assistant.")}</li>
+      <li>${t("<b>Après</b> : sauvegarde des réglages, vérifie la puissance de charge max, le SOC et la capacité dans l'onglet Batterie & puissances.")}</li>
     </ol>`;
     let expert;
     if (!b.expert_mode) {
-      expert = `<p class="muted">Mode expert désactivé (réglage par défaut). Pour l'activer : Paramètres › Appareils et services › Huawei Solar Console › Configurer.</p>`;
+      expert = `<p class="muted">${esc(t("Mode expert désactivé (réglage par défaut). Pour l'activer : Paramètres › Appareils et services › Huawei Solar Console › Configurer."))}</p>`;
     } else {
       const empty = Object.entries(b.expert_registers).filter(([k]) => {
         const v = b.raw[k];
         return v === 0 || v === null || v === undefined || String(v).toUpperCase().endsWith("NONE");
       });
-      expert = `<p class="warn">⚠️ Mode expert actif. Expérimental : la console ne fait que <b>remplir des emplacements vides</b>, jamais modifier ou retirer une batterie en place.
-        Les numéros attendus par l'onduleur ne sont pas publiés par Huawei : relève ceux de ta batterie 1 ci-dessous et suis les consignes de ton installateur ou du support.
-        Chaque écriture fait une sauvegarde, est relue après 5 s, et annulée automatiquement si la relecture ne correspond pas.</p>
-        <table class="grid"><tr><th>Registre</th><th>Adresse</th><th>Valeur actuelle</th></tr>
+      expert = `<p class="warn">⚠️ ${t("Mode expert actif. Expérimental : la console ne fait que <b>remplir des emplacements vides</b>, jamais modifier ou retirer une batterie en place. Les numéros attendus par l'onduleur ne sont pas publiés par Huawei : relève ceux de ta batterie 1 ci-dessous et suis les consignes de ton installateur ou du support. Chaque écriture fait une sauvegarde, est relue après 5 s, et annulée automatiquement si la relecture ne correspond pas.")}</p>
+        <table class="grid"><tr><th>${esc(t("Registre"))}</th><th>${esc(t("Adresse"))}</th><th>${esc(t("Valeur actuelle"))}</th></tr>
           ${Object.entries(b.expert_registers).map(([k, r]) => `<tr><td>${esc(r.label)}</td><td>${r.address}</td><td>${esc(fmtRaw(b.raw[k]))}</td></tr>`).join("")}</table>
         ${empty.length ? `<p><select id="expert-reg">${empty.map(([k, r]) => `<option value="${k}">${esc(r.label)}</option>`).join("")}</select>
-          <input type="number" id="expert-value" min="1" max="65534" placeholder="valeur">
-          <button id="expert-write" class="delete">Écrire</button></p>` : "<p>Aucun emplacement vide.</p>"}`;
+          <input type="number" id="expert-value" min="1" max="65534" placeholder="${esc(t("valeur"))}">
+          <button id="expert-write" class="danger">${esc(t("Écrire"))}</button></p>` : `<p>${esc(t("Aucun emplacement vide."))}</p>`}`;
     }
-    return `<div class="card"><h2>Ajouter une batterie (assistant)</h2>${steps}${expert}</div>`;
+    return `<div class="card"><h2>${esc(t("Ajouter une batterie (assistant)"))}</h2>${steps}${expert}</div>`;
   }
 
   _modes() {
@@ -358,13 +382,13 @@ class HuaweiSolarConsolePanel extends HTMLElement {
       : [];
     const ro = this._info.read_only_controls;
     return `${this._autoWarning()}
-      <div class="card"><h2>Modes</h2><table>${settings.map((s) => this._control(s)).join("")}
+      <div class="card"><h2>${esc(t("Modes"))}</h2><table>${settings.map((s) => this._control(s)).join("")}
         ${ro.active_power_limitation_mode ? this._row("Limitation d'injection (lecture seule)", this._val(ro.active_power_limitation_mode)) : ""}
       </table></div>
-      <div class="card"><h2>Périodes TOU (heures creuses)</h2>
-        <p class="muted">Utilisées seulement en mode « Heures creuses (TOU) ». Format : HH:MM-HH:MM/jours/+ (charge) ou - (décharge), 1 = lundi.</p>
+      <div class="card"><h2>${esc(t("Périodes TOU (heures creuses)"))}</h2>
+        <p class="muted">${esc(t("Utilisées seulement en mode « Heures creuses (TOU) ». Format : HH:MM-HH:MM/jours/+ (charge) ou - (décharge), 1 = lundi."))}</p>
         <textarea id="tou" rows="6">${esc(periods.join("\n"))}</textarea>
-        <p><button id="tou-apply">Vérifier, sauvegarder et appliquer</button></p></div>
+        <p><button id="tou-apply">${esc(t("Vérifier, sauvegarder et appliquer"))}</button></p></div>
       ${this._feedInCard()}`;
   }
 
@@ -372,14 +396,13 @@ class HuaweiSolarConsolePanel extends HTMLElement {
     const ro = this._info.read_only_controls;
     const current = ro.active_power_control_mode
       ? this._row("Réglage actuel", this._val(ro.active_power_control_mode))
-      : `<tr><td colspan="2" class="muted">Pour voir le réglage actuel, active l'entité « Active power control » (catégorie diagnostic) de l'onduleur dans Huawei Solar.</td></tr>`;
-    return `<div class="card"><h2>Limitation d'injection au réseau</h2>
+      : `<tr><td colspan="2" class="muted">${esc(t("Pour voir le réglage actuel, active l'entité « Active power control » (catégorie diagnostic) de l'onduleur dans Huawei Solar."))}</td></tr>`;
+    return `<div class="card"><h2>${esc(t("Limitation d'injection au réseau"))}</h2>
       <table>${current}${ro.rated_power ? this._row("Puissance nominale", this._val(ro.rated_power)) : ""}</table>
-      <p><select id="feed-mode">${Object.entries(FEED_IN_LABELS).map(([k, l]) => `<option value="${k}">${esc(l)}</option>`).join("")}</select>
-        <input type="number" id="feed-value" min="0" step="100" placeholder="valeur"></p>
-      <p><button id="feed-apply">Appliquer</button></p>
-      <p class="warn">⚠️ Réglage lié à ton contrat de raccordement (Enedis / fournisseur). Ne le change que si tu sais ce que ton contrat impose.
-      Une sauvegarde est faite avant, et il faut taper OUI pour confirmer.</p></div>`;
+      <p><select id="feed-mode">${Object.entries(FEED_IN_LABELS).map(([k, l]) => `<option value="${k}">${esc(t(l))}</option>`).join("")}</select>
+        <input type="number" id="feed-value" min="0" step="100" placeholder="${esc(t("valeur"))}"></p>
+      <p><button id="feed-apply">${esc(t("Appliquer"))}</button></p>
+      <p class="warn">⚠️ ${esc(t("Réglage lié à ton contrat de raccordement (gestionnaire de réseau / fournisseur). Ne le change que si tu sais ce que ton contrat impose. Une sauvegarde est faite avant, et il faut taper {word} pour confirmer.", { word: t("OUI") }))}</p></div>`;
   }
 
   _optimizers() {
@@ -394,32 +417,31 @@ class HuaweiSolarConsolePanel extends HTMLElement {
           <td>${esc(this._val(e.temperature))}</td><td>${esc(this._val(e.running_status, false))}</td><td>${esc(bad ? alarm : "OK")}</td></tr>`;
       })
       .join("");
-    return `<div class="card"><h2>Chaînes PV</h2><table>
+    return `<div class="card"><h2>${esc(t("Chaînes PV"))}</h2><table>
         ${this._row("PV1", this._val(d.pv_01_voltage) + " · " + this._val(d.pv_01_current))}
         ${this._row("PV2", this._val(d.pv_02_voltage) + " · " + this._val(d.pv_02_current))}
         ${this._row("Optimiseurs en ligne", this._val(d.nb_online_optimizers) + " / " + opts.length)}
       </table></div>
-      <div class="card"><h2>Optimiseurs (${opts.length})</h2><table class="grid">
-        <tr><th>N° de série</th><th>Puissance</th><th>Tension entrée</th><th>Temp.</th><th>État</th><th>Alarme</th></tr>${rows}</table>
-        <p><button disabled title="Bientôt">Rechercher de nouveaux optimiseurs (bientôt)</button></p>
-        <p class="muted">La recherche d'un nouvel optimiseur n'est pas documentée par Huawei : elle arrivera dans une prochaine version.</p></div>`;
+      <div class="card"><h2>${esc(t("Optimiseurs ({n})", { n: opts.length }))}</h2><table class="grid">
+        <tr><th>${esc(t("N° de série"))}</th><th>${esc(t("Puissance"))}</th><th>${esc(t("Tension entrée"))}</th><th>${esc(t("Temp."))}</th><th>${esc(t("État"))}</th><th>${esc(t("Alarme"))}</th></tr>${rows}</table>
+        <p><button disabled>${esc(t("Rechercher de nouveaux optimiseurs (bientôt)"))}</button></p>
+        <p class="muted">${esc(t("La recherche d'un nouvel optimiseur n'est pas documentée par Huawei : elle arrivera dans une prochaine version."))}</p></div>`;
   }
 
   _alarms() {
     const sensor = this._state(this._info.alarms_entity_id);
     const list = sensor?.attributes.alarms || [];
-    return `<div class="card"><h2>Alarmes actives (${list.length})</h2>
-      ${list.length ? `<table>${list.map((a) => this._row(a.name, a.alarm)).join("")}</table>` : "<p>✅ Aucune alarme sur l'onduleur ni sur les optimiseurs.</p>"}
-      <p class="muted">Chaque nouvelle alarme déclenche aussi l'événement huawei_solar_console_alarm, utilisable dans tes automatisations.</p></div>
+    return `<div class="card"><h2>${esc(t("Alarmes actives ({n})", { n: list.length }))}</h2>
+      ${list.length ? `<table>${list.map((a) => `<tr><th>${esc(a.name)}</th><td>${esc(a.alarm)}</td></tr>`).join("")}</table>` : `<p>✅ ${esc(t("Aucune alarme sur l'onduleur ni sur les optimiseurs."))}</p>`}
+      <p class="muted">${esc(t("Chaque nouvelle alarme déclenche aussi l'événement huawei_solar_console_alarm, utilisable dans tes automatisations."))}</p></div>
       ${this._historyCard()}
-      <div class="card"><h2>Notifications</h2>
+      <div class="card"><h2>${esc(t("Notifications"))}</h2>
         <table>
-          ${this._row("Envoyées vers", this._info.notify_targets.length ? this._info.notify_targets.join(", ") : "aucun service choisi")}
-          ${this._row("Changement de réglage hors Home Assistant", this._info.notify_external ? "prévenu" : "non")}
+          ${this._row("Envoyées vers", this._info.notify_targets.length ? this._info.notify_targets.join(", ") : t("aucun service choisi"))}
+          ${this._row("Changement de réglage hors Home Assistant", this._info.notify_external ? t("prévenu") : t("non"))}
         </table>
-        <p class="muted">Prêtes à l'emploi : nouvelle alarme (onduleur ou optimiseur), optimiseurs hors ligne plus de 30 min en plein jour, et en option un réglage changé depuis FusionSolar ou l'app SUN2000.
-        Choix des téléphones : Paramètres › Appareils et services › Huawei Solar Console › Configurer.</p>
-        <p><button id="notify-test" ${this._info.notify_targets.length ? "" : "disabled"}>Envoyer une notification de test</button></p></div>`;
+        <p class="muted">${esc(t("Prêtes à l'emploi : nouvelle alarme (onduleur ou optimiseur), optimiseurs hors ligne plus de 30 min en plein jour, et en option un réglage changé depuis FusionSolar ou l'app SUN2000. Choix des téléphones : Paramètres › Appareils et services › Huawei Solar Console › Configurer."))}</p>
+        <p><button id="notify-test" ${this._info.notify_targets.length ? "" : "disabled"}>${esc(t("Envoyer une notification de test"))}</button></p></div>`;
   }
 
   _historyCard() {
@@ -427,52 +449,48 @@ class HuaweiSolarConsolePanel extends HTMLElement {
     let body = this._extraStatus("history", "L'historique est lu dans l'onduleur à la demande.");
     if (h && h !== "loading") {
       body = h.alarms.length
-        ? `<table class="grid"><tr><th>Début</th><th>Fin</th><th>Alarme</th><th>Niveau</th></tr>
-          ${h.alarms.map((a) => `<tr><td>${esc(a.occurred ? new Date(a.occurred).toLocaleString("fr-FR") : "—")}</td><td>${esc(a.recovered ? new Date(a.recovered).toLocaleString("fr-FR") : "en cours")}</td>
+        ? `<table class="grid"><tr><th>${esc(t("Début"))}</th><th>${esc(t("Fin"))}</th><th>${esc(t("Alarme"))}</th><th>${esc(t("Niveau"))}</th></tr>
+          ${h.alarms.map((a) => `<tr><td>${esc(a.occurred ? fmtDate(a.occurred) : "—")}</td><td>${esc(a.recovered ? fmtDate(a.recovered) : t("en cours"))}</td>
             <td>${esc(a.name)} (${a.alarm_id})</td><td>${esc(a.level || "—")}</td></tr>`).join("")}</table>`
-        : `<p>✅ Aucune alarme enregistrée sur ${h.days} jours.</p>`;
+        : `<p>✅ ${esc(t("Aucune alarme enregistrée sur {n} jours.", { n: h.days }))}</p>`;
     }
-    return `<div class="card"><h2>Historique des alarmes de l'onduleur</h2>${body}
-      <p><button class="history" data-days="30">30 jours</button> <button class="history" data-days="365">1 an</button></p></div>`;
+    return `<div class="card"><h2>${esc(t("Historique des alarmes de l'onduleur"))}</h2>${body}
+      <p><button class="history" data-days="30">${esc(t("30 jours"))}</button> <button class="history" data-days="365">${esc(t("1 an"))}</button></p></div>`;
   }
 
   _backups() {
     const list = this._info.backups;
     const rows = list
-      .map((b) => `<tr><td>${esc(new Date(b.created).toLocaleString("fr-FR"))}</td><td>${esc(b.label)}</td><td>${b.differences}</td>
-        <td><button class="restore" data-id="${esc(b.id)}">Restaurer</button> <button class="delete" data-id="${esc(b.id)}">Supprimer</button></td></tr>`)
+      .map((b) => `<tr><td>${esc(fmtDate(b.created))}</td><td>${esc(b.label)}</td><td>${b.differences}</td>
+        <td><button class="restore" data-id="${esc(b.id)}">${esc(t("Restaurer"))}</button> <button class="danger delete-backup" data-id="${esc(b.id)}">${esc(t("Supprimer"))}</button></td></tr>`)
       .join("");
-    return `<div class="card"><h2>Sauvegardes des réglages</h2>
-      <p><button id="backup">Sauvegarder maintenant</button> <button id="export">Exporter (fichier)</button>
-        <label class="file">Importer un fichier <input type="file" id="import" accept=".json,application/json"></label></p>
-      ${list.length ? `<table class="grid"><tr><th>Date</th><th>Nom</th><th>Écarts</th><th></th></tr>${rows}</table>` : "<p>Aucune sauvegarde pour l'instant.</p>"}
-      <p class="muted">La restauration montre d'abord ce qui va changer, fait une sauvegarde automatique, met en pause la gestion automatique si elle est configurée, puis relit l'onduleur.
-      L'export crée un fichier à garder hors de Home Assistant (avant une réinstallation, une réinitialisation du compte installateur…). L'import ajoute les sauvegardes sans rien écrire dans l'onduleur.</p></div>`;
+    return `<div class="card"><h2>${esc(t("Sauvegardes des réglages"))}</h2>
+      <p><button id="backup">${esc(t("Sauvegarder maintenant"))}</button> <button id="export">${esc(t("Exporter (fichier)"))}</button>
+        <label class="file">${esc(t("Importer un fichier"))} <input type="file" id="import" accept=".json,application/json"></label></p>
+      ${list.length ? `<table class="grid"><tr><th>${esc(t("Date"))}</th><th>${esc(t("Nom"))}</th><th>${esc(t("Écarts"))}</th><th></th></tr>${rows}</table>` : `<p>${esc(t("Aucune sauvegarde pour l'instant."))}</p>`}
+      <p class="muted">${esc(t("La restauration montre d'abord ce qui va changer, fait une sauvegarde automatique, met en pause la gestion automatique si elle est configurée, puis relit l'onduleur. L'export crée un fichier à garder hors de Home Assistant (avant une réinstallation, une réinitialisation…). L'import ajoute les sauvegardes sans rien écrire dans l'onduleur."))}</p></div>`;
   }
 
   _journal() {
     const list = this._info.journal;
     const rows = list
-      .map((j) => `<tr class="${j.source === "external" ? "warnrow" : ""}"><td>${esc(new Date(j.time).toLocaleString("fr-FR"))}</td><td>${esc(j.label)}</td>
-        <td>${j.from === null ? "" : esc(MODE_LABELS[j.from] || j.from) + " → " + esc(MODE_LABELS[j.to] || j.to)}</td><td>${esc(j.who)}</td></tr>`)
+      .map((j) => `<tr class="${j.source === "external" ? "warnrow" : ""}"><td>${esc(fmtDate(j.time))}</td><td>${esc(j.label)}</td>
+        <td>${j.from === null ? "" : esc(modeLabel(j.from)) + " → " + esc(modeLabel(j.to))}</td><td>${esc(j.who)}</td></tr>`)
       .join("");
-    return `<div class="card"><h2>Journal des changements</h2>
-      ${list.length ? `<table class="grid"><tr><th>Date</th><th>Quoi</th><th>Avant → après</th><th>Par</th></tr>${rows}</table>` : "<p>Aucun changement noté depuis l'installation de la v0.2.</p>"}
-      <p class="muted">Chaque réglage modifié est noté, avec son origine : la console, une personne dans Home Assistant, une automatisation, ou « hors Home Assistant » (FusionSolar, app SUN2000, onduleur).
-      Les 300 derniers changements sont gardés.</p></div>`;
+    return `<div class="card"><h2>${esc(t("Journal des changements"))}</h2>
+      ${list.length ? `<table class="grid"><tr><th>${esc(t("Date"))}</th><th>${esc(t("Quoi"))}</th><th>${esc(t("Avant → après"))}</th><th>${esc(t("Par"))}</th></tr>${rows}</table>` : `<p>${esc(t("Aucun changement noté pour l'instant."))}</p>`}
+      <p class="muted">${esc(t("Chaque réglage modifié est noté, avec son origine : la console, une personne dans Home Assistant, une automatisation, ou « hors Home Assistant » (FusionSolar, app SUN2000, onduleur). Les 300 derniers changements sont gardés."))}</p></div>`;
   }
 
   _reset() {
-    const steps = RESET_STEPS;
+    const steps = LANG === "fr" ? RESET_STEPS : RESET_STEPS_EN;
     const done = JSON.parse(localStorage.getItem("hsc-reset-steps") || "{}");
-    return `<div class="card"><h2>Réinitialiser le mot de passe de l'onduleur</h2>
-      <p>Pour qui ? Personne ne connaît plus le mot de passe de connexion à l'onduleur (installateur disparu, mot de passe perdu).
-      Procédure officielle Huawei (manuel de l'onduleur, chapitre « Resetting the Password ») : elle garde la centrale FusionSolar et tout son historique.</p>
-      <p class="warn">⚠️ Lis tout avant de commencer : l'étape 1 doit tenir en 3 minutes, puis tu as 10 minutes pour changer le mot de passe.
-      Les manipulations électriques (AC, DC, batterie) se font sur les interrupteurs prévus, jamais en ouvrant un appareil. Rien dans cet onglet n'écrit dans l'onduleur.</p></div>
+    return `<div class="card"><h2>${esc(t("Réinitialiser le mot de passe de l'onduleur"))}</h2>
+      <p>${esc(t("Pour qui ? Personne ne connaît plus le mot de passe de connexion à l'onduleur (installateur disparu, mot de passe perdu). Procédure officielle Huawei (manuel de l'onduleur, chapitre « Resetting the Password ») : elle garde la centrale FusionSolar et tout son historique."))}</p>
+      <p class="warn">⚠️ ${esc(t("Lis tout avant de commencer : l'étape 1 doit tenir en 3 minutes, puis tu as 10 minutes pour changer le mot de passe. Les manipulations électriques (AC, DC, batterie) se font sur les interrupteurs prévus, jamais en ouvrant un appareil. Rien dans cet onglet n'écrit dans l'onduleur."))}</p></div>
       ${steps.map((st, i) => `<div class="card step"><h2><label><input type="checkbox" class="reset-step" data-i="${i}" ${done[i] ? "checked" : ""}> ${i + 1}. ${esc(st.title)}</label></h2>
         <ul>${st.items.map((it) => `<li>${it}</li>`).join("")}</ul></div>`).join("")}
-      <p class="muted">Les cases cochées sont gardées dans ce navigateur, pour reprendre plus tard. <button id="reset-clear" class="delete">Tout décocher</button></p>`;
+      <p class="muted">${esc(t("Les cases cochées sont gardées dans ce navigateur, pour reprendre plus tard."))} <button id="reset-clear" class="danger">${esc(t("Tout décocher"))}</button></p>`;
   }
 
   // ------------------------------------------------------------------ actions
@@ -484,7 +502,7 @@ class HuaweiSolarConsolePanel extends HTMLElement {
     try {
       await fn();
     } catch (err) {
-      alert("Erreur : " + (err.message || err));
+      alert(t("Erreur : {msg}", { msg: err.message || err }));
     } finally {
       this._busy = false;
       await this._load();
@@ -505,11 +523,12 @@ class HuaweiSolarConsolePanel extends HTMLElement {
         const entity = b.dataset.entity;
         const value = field.value;
         const current = this._state(entity)?.state;
-        const label = this._info.settings.find((x) => x.key === b.dataset.key)?.label || entity;
-        if (!confirm(`Écrire dans l'onduleur ?\n\n${label}\n${MODE_LABELS[current] || current} → ${MODE_LABELS[value] || value}`)) return;
+        const setting = this._info.settings.find((x) => x.key === b.dataset.key);
+        const label = setting ? this._label(setting) : entity;
+        if (!confirm(`${t("Écrire dans l'onduleur ?")}\n\n${label}\n${modeLabel(current)} → ${modeLabel(value)}`)) return;
         this._guard(async () => {
           const res = await this._call(DOMAIN, "set_setting", { config_entry_id: this._info.entry_id, key: b.dataset.key, value }, true);
-          if (res && !res.changed) alert("Valeur identique : rien n'a été écrit.");
+          if (res && !res.changed) alert(t("Valeur identique : rien n'a été écrit."));
         });
       })
     );
@@ -520,7 +539,7 @@ class HuaweiSolarConsolePanel extends HTMLElement {
     );
     root.getElementById("tz-apply")?.addEventListener("click", (e) => {
       const minutes = Number(e.target.dataset.min);
-      if (!confirm(`Changer le fuseau horaire de l'onduleur en UTC${minutes >= 0 ? "+" : ""}${minutes / 60} h ?`)) return;
+      if (!confirm(t("Changer le fuseau horaire de l'onduleur en {tz} ?", { tz: `UTC${minutes >= 0 ? "+" : ""}${minutes / 60} h` }))) return;
       this._guard(async () => {
         await this._call(DOMAIN, "set_time_zone", { config_entry_id: this._info.entry_id, minutes }, true);
         await this._read("clock", "clock");
@@ -530,12 +549,12 @@ class HuaweiSolarConsolePanel extends HTMLElement {
       const register = root.getElementById("expert-reg").value;
       const value = Number(root.getElementById("expert-value").value);
       const label = this._extra.battery.expert_registers[register].label;
-      if (!value) return alert("Indique une valeur.");
-      const word = prompt(`MODE EXPERT\n\n${label} = ${value}\n\nUne sauvegarde est faite avant, la valeur est relue après 5 s et annulée si elle ne correspond pas.\nTape J'AI COMPRIS pour écrire :`);
+      if (!value) return alert(t("Indique une valeur."));
+      const word = prompt(`${t("MODE EXPERT")}\n\n${label} = ${value}\n\n${t("Une sauvegarde est faite avant, la valeur est relue après 5 s et annulée si elle ne correspond pas.")}\n${t("Tape J'AI COMPRIS pour écrire :")}`);
       if (word === null) return;
       this._guard(async () => {
         const res = await this._call(DOMAIN, "expert_battery_write", { config_entry_id: this._info.entry_id, register, value, confirmation: word }, true);
-        alert(res.ok ? "Écrit et relu ✅" : `Relu ${res.readback} au lieu de ${value}${res.undone ? " : écriture annulée." : "."}`);
+        alert(res.ok ? t("Écrit et relu ✅") : t(res.undone ? "Relu {r} au lieu de {v} : écriture annulée." : "Relu {r} au lieu de {v}.", { r: res.readback, v: value }));
         await this._read("battery", "battery");
       });
     });
@@ -550,15 +569,16 @@ class HuaweiSolarConsolePanel extends HTMLElement {
       const data = { config_entry_id: this._info.entry_id, action, power };
       if (until === "soc") data.target_soc = value;
       else data.duration = value;
-      const text = `${action === "charge" ? "Charger" : "Décharger"} la batterie à ${power} W ${until === "soc" ? `jusqu'à ${value} %` : `pendant ${value} min`} ?`;
+      const key = `${action === "charge" ? "Charger" : "Décharger"} la batterie à {p} W ${until === "soc" ? "jusqu'à {v} %" : "pendant {v} min"} ?`;
+      const text = t(key, { p: power, v: value });
       if (!confirm(text)) return;
       this._guard(async () => {
         const res = await this._call(DOMAIN, "force_battery", data, true);
-        if (res?.warning) alert("Lancé. ⚠️ " + res.warning);
+        if (res?.warning) alert(t("Lancé.") + " ⚠️ " + res.warning);
       });
     });
     root.getElementById("force-stop")?.addEventListener("click", () => {
-      if (!confirm("Arrêter la charge / décharge forcée en cours ?")) return;
+      if (!confirm(t("Arrêter la charge / décharge forcée en cours ?"))) return;
       this._guard(() => this._call(DOMAIN, "stop_force_battery", { config_entry_id: this._info.entry_id }));
     });
     root.getElementById("feed-apply")?.addEventListener("click", () => {
@@ -566,18 +586,18 @@ class HuaweiSolarConsolePanel extends HTMLElement {
       const raw = root.getElementById("feed-value").value;
       const data = { config_entry_id: this._info.entry_id, mode };
       if (mode === "watts" || mode === "percent") {
-        if (raw === "") return alert("Indique une valeur.");
+        if (raw === "") return alert(t("Indique une valeur."));
         data.value = Number(raw);
       }
-      const word = prompt(`Limitation d'injection : ${FEED_IN_LABELS[mode]}${data.value !== undefined ? " = " + data.value : ""}\n\nRéglage lié à ton contrat de raccordement. Une sauvegarde est faite avant.\nTape OUI pour confirmer :`);
+      const word = prompt(`${t("Limitation d'injection")} : ${t(FEED_IN_LABELS[mode])}${data.value !== undefined ? " = " + data.value : ""}\n\n${t("Réglage lié à ton contrat de raccordement. Une sauvegarde est faite avant.")}\n${t("Tape {word} pour confirmer :", { word: t("OUI") })}`);
       if (word === null) return;
-      if (word.trim().toUpperCase() !== "OUI") return alert("Non confirmé : rien n'a été écrit.");
+      if (word.trim().toUpperCase() !== t("OUI")) return alert(t("Non confirmé : rien n'a été écrit."));
       this._guard(() => this._call(DOMAIN, "set_feed_in_limit", data, true));
     });
     root.getElementById("notify-test")?.addEventListener("click", () =>
       this._guard(async () => {
         const res = await this._call(DOMAIN, "test_notification", { config_entry_id: this._info.entry_id }, true);
-        alert(`Notification envoyée vers ${res.sent} service(s) sur ${res.targets.length}.`);
+        alert(t("Notification envoyée vers {n} service(s) sur {total}.", { n: res.sent, total: res.targets.length }));
       })
     );
     root.getElementById("export")?.addEventListener("click", () =>
@@ -586,7 +606,7 @@ class HuaweiSolarConsolePanel extends HTMLElement {
         const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
         const a = document.createElement("a");
         a.href = URL.createObjectURL(blob);
-        a.download = `onduleur-sauvegardes-${new Date().toISOString().slice(0, 10)}.json`;
+        a.download = `${t("onduleur-sauvegardes")}-${new Date().toISOString().slice(0, 10)}.json`;
         a.click();
         URL.revokeObjectURL(a.href);
       })
@@ -599,10 +619,13 @@ class HuaweiSolarConsolePanel extends HTMLElement {
         try {
           data = JSON.parse(await file.text());
         } catch (err) {
-          throw new Error("Fichier illisible (JSON attendu).");
+          throw new Error(t("Fichier illisible (JSON attendu)."));
         }
         const res = await this._call(DOMAIN, "import_backups", { config_entry_id: this._info.entry_id, data }, true);
-        alert(`${res.added} sauvegarde(s) ajoutée(s), ${res.skipped} déjà présente(s)${res.errors.length ? ", " + res.errors.length + " refusée(s) : " + res.errors.join(" ; ") : ""}.`);
+        alert(
+          t("{added} sauvegarde(s) ajoutée(s), {skipped} déjà présente(s).", { added: res.added, skipped: res.skipped }) +
+            (res.errors.length ? " " + t("{n} refusée(s) : {list}", { n: res.errors.length, list: res.errors.join(" ; ") }) : "")
+        );
       });
     });
     root.querySelectorAll("input.reset-step").forEach((c) =>
@@ -618,11 +641,11 @@ class HuaweiSolarConsolePanel extends HTMLElement {
     });
     root.getElementById("tou-apply")?.addEventListener("click", () => {
       const periods = root.getElementById("tou").value.trim();
-      if (!confirm(`Remplacer les périodes TOU par :\n\n${periods}\n\n(une sauvegarde est faite avant)`)) return;
+      if (!confirm(`${t("Remplacer les périodes TOU par :")}\n\n${periods}\n\n${t("(une sauvegarde est faite avant)")}`)) return;
       this._guard(() => this._call(DOMAIN, "set_tou_periods", { config_entry_id: this._info.entry_id, periods }));
     });
     root.getElementById("backup")?.addEventListener("click", () => {
-      const label = prompt("Nom de la sauvegarde (facultatif) :", "");
+      const label = prompt(t("Nom de la sauvegarde (facultatif) :"), "");
       if (label === null) return;
       this._guard(() => this._call(DOMAIN, "backup", { config_entry_id: this._info.entry_id, label }, true));
     });
@@ -631,20 +654,20 @@ class HuaweiSolarConsolePanel extends HTMLElement {
         this._guard(async () => {
           const plan = await this._call(DOMAIN, "restore", { config_entry_id: this._info.entry_id, backup_id: b.dataset.id, dry_run: true }, true);
           const lines = plan.planned.map((p) => `• ${p.label} : ${p.from} → ${p.to}`);
-          if (plan.tou_planned) lines.push(`• Périodes TOU : ${plan.tou_planned.join(", ")}`);
+          if (plan.tou_planned) lines.push(`• ${t("Périodes TOU")} : ${plan.tou_planned.join(", ")}`);
           if (!lines.length) {
-            alert("Rien à restaurer : l'onduleur est déjà conforme à cette sauvegarde.");
+            alert(t("Rien à restaurer : l'onduleur est déjà conforme à cette sauvegarde."));
             return;
           }
-          if (!confirm(`Restaurer ces réglages ?\n\n${lines.join("\n")}\n\nDurée : environ 30 secondes.`)) return;
+          if (!confirm(`${t("Restaurer ces réglages ?")}\n\n${lines.join("\n")}\n\n${t("Durée : environ 30 secondes.")}`)) return;
           const res = await this._call(DOMAIN, "restore", { config_entry_id: this._info.entry_id, backup_id: b.dataset.id }, true);
-          alert(res.not_applied.length ? `Terminé, mais ${res.not_applied.length} réglage(s) diffèrent encore. Voir la notification.` : "Restauration terminée et vérifiée ✅");
+          alert(res.not_applied.length ? t("Terminé, mais {n} réglage(s) diffèrent encore. Voir la notification.", { n: res.not_applied.length }) : t("Restauration terminée et vérifiée ✅"));
         })
       )
     );
-    root.querySelectorAll("button.delete").forEach((b) =>
+    root.querySelectorAll("button.delete-backup").forEach((b) =>
       b.addEventListener("click", () => {
-        if (!confirm("Supprimer cette sauvegarde ?")) return;
+        if (!confirm(t("Supprimer cette sauvegarde ?"))) return;
         this._guard(() => this._call(DOMAIN, "delete_backup", { config_entry_id: this._info.entry_id, backup_id: b.dataset.id }));
       })
     );
@@ -655,7 +678,7 @@ class HuaweiSolarConsolePanel extends HTMLElement {
     this._lastRender = Date.now();
     let body;
     if (this._error) body = `<div class="card"><p class="warn">${esc(this._error)}</p></div>`;
-    else if (!this._info) body = `<div class="card"><p>Chargement…</p></div>`;
+    else if (!this._info) body = `<div class="card"><p>${esc(t("Chargement…"))}</p></div>`;
     else body = this[`_${this._tab}`]();
     this.shadowRoot.innerHTML = `
       <style>
@@ -682,17 +705,312 @@ class HuaweiSolarConsolePanel extends HTMLElement {
         textarea { width:100%; box-sizing:border-box; font-family:monospace; }
         button { background:var(--primary-color); color:var(--text-primary-color, #fff); border:none; border-radius:6px; padding:6px 10px; cursor:pointer; }
         button:disabled { opacity:.5; cursor:not-allowed; }
-        button.delete { background:var(--error-color); }
+        button.danger { background:var(--error-color); }
         .warn { color:var(--warning-color, #c77700); }
         .muted { color:var(--secondary-text-color); font-size:13px; }
         .busy { position:fixed; top:12px; right:16px; background:var(--primary-color); color:#fff; padding:6px 12px; border-radius:16px; }
       </style>
-      <h1>☀️ Onduleur Huawei</h1>
-      <nav>${TABS.map(([k, l]) => `<button data-tab="${k}" class="${k === this._tab ? "on" : ""}">${l}</button>`).join("")}</nav>
-      ${this._busy ? '<div class="busy">Écriture en cours…</div>' : ""}
+      <h1>☀️ ${esc(t("Onduleur Huawei"))}</h1>
+      <nav>${TABS.map(([k, l]) => `<button data-tab="${k}" class="${k === this._tab ? "on" : ""}">${esc(t(l))}</button>`).join("")}</nav>
+      ${this._busy ? `<div class="busy">${esc(t("Écriture en cours…"))}</div>` : ""}
       ${body}`;
     this._bind();
   }
 }
 
 customElements.define("huawei-solar-console-panel", HuaweiSolarConsolePanel);
+
+// ---------------------------------------------------------------- English
+// Keys are the French texts used in the code above. Keep the {placeholders}.
+const EN = {
+  "Identité": "Identity",
+  "Batterie & puissances": "Battery & power",
+  "Modules batterie": "Battery modules",
+  "Modes & TOU": "Modes & TOU",
+  "Optimiseurs": "Optimizers",
+  "Alarmes": "Alarms",
+  "Sauvegardes": "Backups",
+  "Journal": "Journal",
+  "Mot de passe onduleur": "Inverter password",
+  "Autoconsommation max": "Maximise self consumption",
+  "Heures creuses (TOU)": "Time of use (TOU)",
+  "Tout injecter au réseau": "Fully fed to grid",
+  "Pilotage tiers": "Third-party control",
+  "Charger la batterie": "Charge the battery",
+  "Injecter au réseau": "Feed to grid",
+  "Désactivé": "Disabled",
+  "Activé": "Enabled",
+  "Contrôle de capacité active": "Active capacity control",
+  "Limite de puissance apparente": "Apparent power limit",
+  "Illimitée (tout le surplus part au réseau)": "Unlimited (all surplus goes to the grid)",
+  "Zéro injection": "Zero export",
+  "Limitée à une puissance (W)": "Limited to a power (W)",
+  "Limitée à un pourcentage de la puissance nominale (%)": "Limited to a percentage of rated power (%)",
+  "Onduleur Huawei": "Huawei inverter",
+  "Écriture en cours…": "Writing…",
+  "Chargement…": "Loading…",
+  "Lecture de l'onduleur… (quelques secondes)": "Reading the inverter… (a few seconds)",
+  "La gestion automatique ({entity}) est active : elle peut réécrire le mode, la décharge max et la cible de charge réseau.":
+    "Automatic control ({entity}) is on: it may rewrite the mode, the maximum discharge and the grid charge target.",
+  "illisible": "unreadable",
+  "indisponible": "unavailable",
+  "Appliquer": "Apply",
+  // identity
+  "Onduleur": "Inverter",
+  "Modèle": "Model",
+  "N° de série": "Serial number",
+  "Firmware onduleur": "Inverter firmware",
+  "Firmware optimiseurs": "Optimizer firmware",
+  "Batterie": "Battery",
+  "État": "Status",
+  "Réseau": "Grid",
+  "Verrouillage": "Locking",
+  "Démarrage": "Startup",
+  "En ce moment": "Right now",
+  "Solaire (entrée DC)": "Solar (DC input)",
+  "Sortie AC": "AC output",
+  "Production du jour": "Today's yield",
+  "Charge (+) / décharge (−)": "Charge (+) / discharge (−)",
+  "Charge forcée": "Forced charge",
+  "lecture et écriture via l'intégration Huawei Solar (une seule connexion Modbus).":
+    "reads and writes through the Huawei Solar integration (a single Modbus connection).",
+  // clock
+  "L'heure est lue à la demande.": "The clock is read on demand.",
+  "Heure de l'onduleur": "Inverter clock",
+  "Écart avec Home Assistant": "Difference with Home Assistant",
+  "Fuseau de l'onduleur": "Inverter time zone",
+  "Fuseau de Home Assistant (hors heure d'été)": "Home Assistant time zone (without DST)",
+  "Mettre le fuseau de l'onduleur à {tz}": "Set the inverter time zone to {tz}",
+  "L'heure elle-même est remise à l'heure par le dongle / FusionSolar ; la console ne règle que le fuseau. Le fuseau comparé est le décalage standard, hors heure d'été.":
+    "The clock itself is set by the dongle / FusionSolar; the console only sets the time zone. The compared offset is the standard one, without daylight saving time.",
+  "Lire l'heure": "Read the clock",
+  "Changer le fuseau horaire de l'onduleur en {tz} ?": "Change the inverter time zone to {tz}?",
+  // battery & power
+  "Réglages batterie et puissances": "Battery and power settings",
+  "Chaque écriture demande une confirmation, est vérifiée par rapport aux limites de l'onduleur et notée dans le journal.":
+    "Every write asks for confirmation, is checked against the inverter limits and is logged in the journal.",
+  "Charge / décharge forcée": "Forced charge / discharge",
+  "En cours": "Running",
+  "Charger": "Charge",
+  "Décharger": "Discharge",
+  "à": "at",
+  "jusqu'à un SOC de": "up to a SOC of",
+  "pendant (minutes)": "for (minutes)",
+  "Lancer": "Start",
+  "Arrêter": "Stop",
+  "Garde-fous : la puissance ne peut pas dépasser la puissance max réglée ; une décharge ne peut pas viser un SOC sous le SOC de fin de décharge. La charge depuis le réseau reste plafonnée par l'onduleur (souvent 3 kW). Si une gestion automatique est active, elle peut arrêter la commande au prochain changement d'heures creuses / pleines.":
+    "Guard rails: power cannot exceed the configured maximum; a discharge cannot target a SOC below the end-of-discharge SOC. Grid charging stays capped by the inverter (often 3 kW). If an automatic control is on, it may stop the command at the next off-peak / peak change.",
+  "Charger la batterie à {p} W jusqu'à {v} % ?": "Charge the battery at {p} W up to {v} %?",
+  "Charger la batterie à {p} W pendant {v} min ?": "Charge the battery at {p} W for {v} min?",
+  "Décharger la batterie à {p} W jusqu'à {v} % ?": "Discharge the battery at {p} W down to {v} %?",
+  "Décharger la batterie à {p} W pendant {v} min ?": "Discharge the battery at {p} W for {v} min?",
+  "Lancé.": "Started.",
+  "Arrêter la charge / décharge forcée en cours ?": "Stop the running forced charge / discharge?",
+  "Écrire dans l'onduleur ?": "Write to the inverter?",
+  "Valeur identique : rien n'a été écrit.": "Same value: nothing was written.",
+  // packs
+  "Relire": "Read again",
+  "Batterie {n}": "Battery {n}",
+  "emplacement libre": "free slot",
+  "Logiciel / BMS": "Software / BMS",
+  "Connexion": "Connection",
+  "Charge (SOC) / santé (SOH)": "Charge (SOC) / health (SOH)",
+  "Température": "Temperature",
+  "Total chargé / déchargé": "Total charged / discharged",
+  "Module": "Module",
+  "Temp. max": "Max temp.",
+  "libre": "free",
+  "Aucune batterie déclarée ici.": "No battery declared here.",
+  "Synthèse": "Summary",
+  "{n} module(s) déclaré(s).": "{n} module(s) declared.",
+  "{n} valeur(s) non fournie(s) par l'onduleur (normal pour les emplacements vides).": "{n} value(s) not provided by the inverter (normal for empty slots).",
+  "<b>Compatibilité</b> : même gamme LUNA2000 que la batterie en place (ne pas mélanger S0 et S1), 3 modules au plus par module de puissance. Une tour pleine demande une 2e batterie complète.":
+    "<b>Compatibility</b>: same LUNA2000 range as the battery in place (do not mix S0 and S1), at most 3 modules per power module. A full tower needs a complete 2nd battery.",
+  "<b>Installation physique</b> par un électricien, onduleur et batterie <b>éteints</b> selon le guide Huawei (DC, AC et interrupteur de la batterie).":
+    "<b>Physical installation</b> by an electrician, with inverter and battery <b>switched off</b> as in Huawei's guide (DC, AC and battery switch).",
+  "<b>Mise à jour</b> : le firmware des nouveaux modules doit être compatible (l'onduleur l'aligne souvent tout seul au démarrage, sinon via FusionSolar).":
+    "<b>Update</b>: the new modules' firmware must be compatible (the inverter often aligns it by itself at startup, otherwise through FusionSolar).",
+  "<b>Redémarrage</b>, puis bouton <b>Relire</b> ci-dessus : si l'onduleur a reconnu tout seul la batterie, il n'y a rien d'autre à faire.":
+    "<b>Restart</b>, then the <b>Read again</b> button above: if the inverter recognised the battery by itself, there is nothing else to do.",
+  "Sinon, <b>déclaration</b> : de préférence avec l'app SUN2000 (Maintenance › Gestion des sous-appareils › Ajouter). Le mode expert ci-dessous le fait depuis Home Assistant.":
+    "Otherwise, <b>declaration</b>: preferably with the SUN2000 app (Maintenance › Subdevice management › Add). The expert mode below does it from Home Assistant.",
+  "<b>Après</b> : sauvegarde des réglages, vérifie la puissance de charge max, le SOC et la capacité dans l'onglet Batterie & puissances.":
+    "<b>After</b>: back up the settings, check the maximum charging power, the SOC and the capacity in the Battery & power tab.",
+  "Mode expert désactivé (réglage par défaut). Pour l'activer : Paramètres › Appareils et services › Huawei Solar Console › Configurer.":
+    "Expert mode is off (default). To turn it on: Settings › Devices & services › Huawei Solar Console › Configure.",
+  "Mode expert actif. Expérimental : la console ne fait que <b>remplir des emplacements vides</b>, jamais modifier ou retirer une batterie en place. Les numéros attendus par l'onduleur ne sont pas publiés par Huawei : relève ceux de ta batterie 1 ci-dessous et suis les consignes de ton installateur ou du support. Chaque écriture fait une sauvegarde, est relue après 5 s, et annulée automatiquement si la relecture ne correspond pas.":
+    "Expert mode is on. Experimental: the console only <b>fills empty slots</b>, it never changes or removes a battery in place. Huawei does not publish the numbers the inverter expects: note those of your battery 1 below and follow your installer's or support's advice. Every write takes a backup, is read back after 5 s, and is undone automatically if the read-back does not match.",
+  "Registre": "Register",
+  "Adresse": "Address",
+  "Valeur actuelle": "Current value",
+  "valeur": "value",
+  "Écrire": "Write",
+  "Aucun emplacement vide.": "No empty slot.",
+  "Ajouter une batterie (assistant)": "Add a battery (wizard)",
+  "Indique une valeur.": "Enter a value.",
+  "MODE EXPERT": "EXPERT MODE",
+  "Une sauvegarde est faite avant, la valeur est relue après 5 s et annulée si elle ne correspond pas.":
+    "A backup is taken first, the value is read back after 5 s and undone if it does not match.",
+  "Tape J'AI COMPRIS pour écrire :": "Type J'AI COMPRIS to write:",
+  "Écrit et relu ✅": "Written and read back ✅",
+  "Relu {r} au lieu de {v} : écriture annulée.": "Read back {r} instead of {v}: write undone.",
+  "Relu {r} au lieu de {v}.": "Read back {r} instead of {v}.",
+  // modes
+  "Modes": "Modes",
+  "Limitation d'injection (lecture seule)": "Feed-in limitation (read only)",
+  "Périodes TOU (heures creuses)": "TOU periods (off-peak)",
+  "Utilisées seulement en mode « Heures creuses (TOU) ». Format : HH:MM-HH:MM/jours/+ (charge) ou - (décharge), 1 = lundi.":
+    "Only used in \"Time of use (TOU)\" mode. Format: HH:MM-HH:MM/days/+ (charge) or - (discharge), 1 = Monday.",
+  "Vérifier, sauvegarder et appliquer": "Check, back up and apply",
+  "Remplacer les périodes TOU par :": "Replace the TOU periods with:",
+  "(une sauvegarde est faite avant)": "(a backup is taken first)",
+  "Périodes TOU": "TOU periods",
+  "Réglage actuel": "Current setting",
+  "Puissance nominale": "Rated power",
+  "Pour voir le réglage actuel, active l'entité « Active power control » (catégorie diagnostic) de l'onduleur dans Huawei Solar.":
+    "To see the current setting, enable the inverter's \"Active power control\" entity (diagnostic category) in Huawei Solar.",
+  "Limitation d'injection au réseau": "Grid feed-in limitation",
+  "Limitation d'injection": "Feed-in limitation",
+  "Réglage lié à ton contrat de raccordement (gestionnaire de réseau / fournisseur). Ne le change que si tu sais ce que ton contrat impose. Une sauvegarde est faite avant, et il faut taper {word} pour confirmer.":
+    "This setting depends on your grid connection contract (grid operator / supplier). Only change it if you know what your contract requires. A backup is taken first, and you must type {word} to confirm.",
+  "Réglage lié à ton contrat de raccordement. Une sauvegarde est faite avant.": "This setting depends on your grid connection contract. A backup is taken first.",
+  "Tape {word} pour confirmer :": "Type {word} to confirm:",
+  "OUI": "YES",
+  "Non confirmé : rien n'a été écrit.": "Not confirmed: nothing was written.",
+  // optimizers
+  "Chaînes PV": "PV strings",
+  "PV1": "PV1",
+  "PV2": "PV2",
+  "Optimiseurs en ligne": "Optimizers online",
+  "Optimiseurs ({n})": "Optimizers ({n})",
+  "Puissance": "Power",
+  "Tension entrée": "Input voltage",
+  "Temp.": "Temp.",
+  "Alarme": "Alarm",
+  "Rechercher de nouveaux optimiseurs (bientôt)": "Search for new optimizers (soon)",
+  "La recherche d'un nouvel optimiseur n'est pas documentée par Huawei : elle arrivera dans une prochaine version.":
+    "Huawei does not document the optimizer search: it will come in a later version.",
+  // alarms
+  "Alarmes actives ({n})": "Active alarms ({n})",
+  "Aucune alarme sur l'onduleur ni sur les optimiseurs.": "No alarm on the inverter or the optimizers.",
+  "Chaque nouvelle alarme déclenche aussi l'événement huawei_solar_console_alarm, utilisable dans tes automatisations.":
+    "Each new alarm also fires the huawei_solar_console_alarm event, usable in your automations.",
+  "Notifications": "Notifications",
+  "Envoyées vers": "Sent to",
+  "aucun service choisi": "no service chosen",
+  "Changement de réglage hors Home Assistant": "Setting changed outside Home Assistant",
+  "prévenu": "notified",
+  "non": "no",
+  "Prêtes à l'emploi : nouvelle alarme (onduleur ou optimiseur), optimiseurs hors ligne plus de 30 min en plein jour, et en option un réglage changé depuis FusionSolar ou l'app SUN2000. Choix des téléphones : Paramètres › Appareils et services › Huawei Solar Console › Configurer.":
+    "Ready to use: new alarm (inverter or optimizer), optimizers offline for more than 30 min in daylight, and optionally a setting changed from FusionSolar or the SUN2000 app. Choose the phones: Settings › Devices & services › Huawei Solar Console › Configure.",
+  "Envoyer une notification de test": "Send a test notification",
+  "Notification envoyée vers {n} service(s) sur {total}.": "Notification sent to {n} service(s) out of {total}.",
+  "L'historique est lu dans l'onduleur à la demande.": "The history is read from the inverter on demand.",
+  "Début": "Start",
+  "Fin": "End",
+  "Niveau": "Level",
+  "en cours": "ongoing",
+  "Aucune alarme enregistrée sur {n} jours.": "No alarm recorded over {n} days.",
+  "Historique des alarmes de l'onduleur": "Inverter alarm history",
+  "30 jours": "30 days",
+  "1 an": "1 year",
+  // backups
+  "Restaurer": "Restore",
+  "Supprimer": "Delete",
+  "Sauvegardes des réglages": "Settings backups",
+  "Sauvegarder maintenant": "Back up now",
+  "Exporter (fichier)": "Export (file)",
+  "Importer un fichier": "Import a file",
+  "Date": "Date",
+  "Nom": "Name",
+  "Écarts": "Differences",
+  "Aucune sauvegarde pour l'instant.": "No backup yet.",
+  "La restauration montre d'abord ce qui va changer, fait une sauvegarde automatique, met en pause la gestion automatique si elle est configurée, puis relit l'onduleur. L'export crée un fichier à garder hors de Home Assistant (avant une réinstallation, une réinitialisation…). L'import ajoute les sauvegardes sans rien écrire dans l'onduleur.":
+    "Restore first shows what will change, takes an automatic backup, pauses the automatic control if configured, then reads the inverter back. Export creates a file to keep outside Home Assistant (before a reinstall, a reset…). Import adds the backups without writing anything to the inverter.",
+  "Nom de la sauvegarde (facultatif) :": "Backup name (optional):",
+  "Rien à restaurer : l'onduleur est déjà conforme à cette sauvegarde.": "Nothing to restore: the inverter already matches this backup.",
+  "Restaurer ces réglages ?": "Restore these settings?",
+  "Durée : environ 30 secondes.": "Duration: about 30 seconds.",
+  "Terminé, mais {n} réglage(s) diffèrent encore. Voir la notification.": "Done, but {n} setting(s) still differ. See the notification.",
+  "Restauration terminée et vérifiée ✅": "Restore done and verified ✅",
+  "Supprimer cette sauvegarde ?": "Delete this backup?",
+  "onduleur-sauvegardes": "inverter-backups",
+  "Fichier illisible (JSON attendu).": "Unreadable file (JSON expected).",
+  "{added} sauvegarde(s) ajoutée(s), {skipped} déjà présente(s).": "{added} backup(s) added, {skipped} already present.",
+  "{n} refusée(s) : {list}": "{n} refused: {list}",
+  // journal
+  "Journal des changements": "Change journal",
+  "Quoi": "What",
+  "Avant → après": "Before → after",
+  "Par": "By",
+  "Aucun changement noté pour l'instant.": "No change logged yet.",
+  "Chaque réglage modifié est noté, avec son origine : la console, une personne dans Home Assistant, une automatisation, ou « hors Home Assistant » (FusionSolar, app SUN2000, onduleur). Les 300 derniers changements sont gardés.":
+    "Every changed setting is logged with its origin: the console, a person in Home Assistant, an automation, or \"outside Home Assistant\" (FusionSolar, SUN2000 app, inverter). The last 300 changes are kept.",
+  // password reset
+  "Réinitialiser le mot de passe de l'onduleur": "Reset the inverter password",
+  "Pour qui ? Personne ne connaît plus le mot de passe de connexion à l'onduleur (installateur disparu, mot de passe perdu). Procédure officielle Huawei (manuel de l'onduleur, chapitre « Resetting the Password ») : elle garde la centrale FusionSolar et tout son historique.":
+    "Who is it for? Nobody knows the inverter login password any more (installer gone, password lost). Official Huawei procedure (inverter manual, \"Resetting the Password\" chapter): it keeps the FusionSolar plant and all its history.",
+  "Lis tout avant de commencer : l'étape 1 doit tenir en 3 minutes, puis tu as 10 minutes pour changer le mot de passe. Les manipulations électriques (AC, DC, batterie) se font sur les interrupteurs prévus, jamais en ouvrant un appareil. Rien dans cet onglet n'écrit dans l'onduleur.":
+    "Read everything before starting: step 1 must fit in 3 minutes, then you have 10 minutes to change the password. Electrical operations (AC, DC, battery) use the provided switches, never by opening a device. Nothing in this tab writes to the inverter.",
+  "Les cases cochées sont gardées dans ce navigateur, pour reprendre plus tard.": "Ticked boxes are kept in this browser, so you can resume later.",
+  "Tout décocher": "Untick all",
+  "Erreur : {msg}": "Error: {msg}",
+};
+
+const RESET_STEPS_EN = [
+  {
+    title: "Before you start",
+    items: [
+      "This official Huawei procedure resets the <b>inverter login password</b> (SUN2000 / FusionSolar app, local connection). It does <b>not erase</b> the FusionSolar plant or its history, nor the inverter settings.",
+      "Write down the <b>WiFi name (SSID) and password (PSW)</b> printed on the label on the side of the inverter: you will connect to it.",
+      "Install the <b>SUN2000</b> app (or FusionSolar) on your phone and keep it within reach of the inverter WiFi.",
+      "To be safe: <b>Backups</b> tab › Back up now, then Export (file).",
+      "Pick a moment in <b>full daylight</b>: the inverter must be powered by the panels (DC) and the grid (AC) at the same time.",
+      "Check that the indicators are <b>steady green or blinking green slowly for more than 3 minutes</b> before starting.",
+    ],
+  },
+  {
+    title: "Step 1: the off / on sequence (within 3 minutes)",
+    items: [
+      "<b>a.</b> Turn off the inverter <b>AC</b> breaker, set the <b>DC</b> switch (under the inverter) to OFF and, if there is a battery, turn off the <b>battery switch</b>. Wait until <b>all indicators are off</b>.",
+      "<b>b.</b> Turn <b>AC</b> and <b>DC</b> back ON (the battery stays off). The indicator should <b>blink green slowly</b>.",
+      "<b>c.</b> Turn <b>AC</b> and <b>DC</b> off again. Wait until all indicators are off.",
+      "<b>d.</b> Turn <b>AC</b> and <b>DC</b> back ON.",
+      "Steps a to d must fit in <b>3 minutes</b>: get ready before starting.",
+    ],
+  },
+  {
+    title: "Step 2: change the password (within 10 minutes)",
+    items: [
+      "Wait until the indicator is <b>steady green or blinking slowly</b>.",
+      "Connect the phone to the <b>inverter WiFi</b> with the SSID and password from the label.",
+      "Open the SUN2000 app, local connection: the login screen offers to <b>set a new password</b>. Choose it and <b>write it down somewhere safe</b>.",
+      "If nothing is done within <b>10 minutes</b>, the inverter keeps everything as it was: just start step 1 again.",
+    ],
+  },
+  {
+    title: "Step 3: bring everything back",
+    items: [
+      "Turn the <b>battery switch</b> back on, then check in the app that the battery, the meter and the optimizers are seen.",
+      "Check in the app that the connection to your router (WiFi or dongle) and to FusionSolar is still in place.",
+      "<b>Close the app</b> at the end: the inverter accepts a single connection, Home Assistant's.",
+    ],
+  },
+  {
+    title: "After: check in Home Assistant",
+    items: [
+      "If Home Assistant connects to the inverter with a password (installer access in Huawei Solar), enter the new one in Settings › Devices & services › Huawei Solar › Reconfigure, otherwise writing settings will stop working.",
+      "<b>Optimizers</b> tab: the count must be the same as before, with sunshine.",
+      "<b>Backups</b> tab: the \"Differences\" column must be 0. Otherwise, restore the latest backup (the console first shows what will change).",
+      "<b>Journal</b> tab: check that nothing was changed without you.",
+    ],
+  },
+  {
+    title: "If it does not work",
+    items: [
+      "Do step 1 again calmly: most of the time the 3 minutes were exceeded or the indicators were not all off.",
+      "Otherwise, contact Huawei FusionSolar support with the inverter serial number. A full recommissioning (unbinding in FusionSolar, dongle reset, new plant) exists, but it <b>loses the FusionSolar history</b>: only do it on their advice.",
+      "Never open the inverter: any internal work is for a qualified electrician.",
+    ],
+  },
+];

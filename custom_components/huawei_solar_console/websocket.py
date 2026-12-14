@@ -123,7 +123,7 @@ def ws_info(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg
             "inverter": _device(hass, resolved.inverter_device_id),
             "battery": _device(hass, resolved.battery_device_id),
             "settings": [
-                {"key": s.key, "domain": s.domain, "label": s.label_fr, "entity_id": resolved.settings[s.key]}
+                {"key": s.key, "domain": s.domain, "label": s.label_fr, "label_en": s.label_en, "entity_id": resolved.settings[s.key]}
                 for s in SETTINGS
                 if s.key in resolved.settings
             ],

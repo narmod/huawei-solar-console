@@ -243,12 +243,12 @@ async def test_expert_write_guarded_and_verified(hass: HomeAssistant) -> None:
     device = _FakeDevice(values)
     with patch.object(device_access, "inverter_device", return_value=device), \
             patch.object(console_mod, "EXPERT_READBACK_SECONDS", 0):
-        with pytest.raises(ServiceValidationError, match="Mode expert"):
+        with pytest.raises(ServiceValidationError, match="Expert mode"):
             await console.async_expert_battery_write("storage_unit_2_product_model", 2, "J'AI COMPRIS")
         console.expert_mode = True
         with pytest.raises(ServiceValidationError, match="Confirmation"):
             await console.async_expert_battery_write("storage_unit_2_product_model", 2, "oui")
-        with pytest.raises(ServiceValidationError, match="déjà renseigné"):
+        with pytest.raises(ServiceValidationError, match="already set"):
             await console.async_expert_battery_write("storage_unit_1_no", 4, "j'ai compris")
         result = await console.async_expert_battery_write("storage_unit_2_product_model", 2, "j'ai compris")
         assert result["ok"] and values["storage_unit_2_product_model"] == 2

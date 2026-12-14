@@ -62,6 +62,7 @@ from .const import (
     SERVICE_TEST_NOTIFICATION,
     VERSION,
 )
+from .i18n import lang_of, tr
 from .logic import EXPERT_REGISTERS, FEED_IN_MODES, FORCE_ACTIONS, SETTINGS_BY_KEY
 
 PLATFORMS = [Platform.SENSOR]
@@ -144,16 +145,19 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
         console = _console(call)
         if not console.notify_targets:
             raise ServiceValidationError(
-                "Aucun service de notification choisi : Paramètres > Appareils et services > "
-                "Huawei Solar Console > Configurer."
+                tr(console.lang, "Aucun service de notification choisi : Paramètres > Appareils et services > Huawei Solar Console > Configurer.")
             )
-        sent = await console.async_notify("Onduleur : test", "Les notifications de la console fonctionnent ✅")
+        sent = await console.async_notify(
+            tr(console.lang, "Onduleur : test"), tr(console.lang, "Les notifications de la console fonctionnent ✅")
+        )
         return {"sent": sent, "targets": console.notify_targets}
 
     async def search_optimizers(call: ServiceCall) -> None:
         raise ServiceValidationError(
-            "Pas encore disponible : la commande de recherche d'optimiseurs n'est pas documentée "
-            "par Huawei. Elle sera ajoutée après capture du trafic de l'app SUN2000."
+            tr(
+                lang_of(hass.config.language),
+                "Pas encore disponible : la commande de recherche d'optimiseurs n'est pas documentée par Huawei. Elle sera ajoutée après capture du trafic de l'app SUN2000.",
+            )
         )
 
     hass.services.async_register(
@@ -250,9 +254,9 @@ def get_console(hass: HomeAssistant, entry_id: str | None = None) -> Console:
     if entry_id:
         entries = [e for e in entries if e.entry_id == entry_id]
     if not entries:
-        raise ServiceValidationError("Aucune console onduleur chargée.")
+        raise ServiceValidationError(tr(lang_of(hass.config.language), "Aucune console onduleur chargée."))
     if len(entries) > 1:
-        raise ServiceValidationError("Plusieurs onduleurs : précise config_entry_id.")
+        raise ServiceValidationError(tr(lang_of(hass.config.language), "Plusieurs onduleurs : précise config_entry_id."))
     return entries[0].runtime_data
 
 

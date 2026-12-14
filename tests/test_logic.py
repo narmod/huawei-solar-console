@@ -5,6 +5,7 @@ import sys
 from pathlib import Path
 
 _PATH = Path(__file__).parents[1] / "custom_components" / "huawei_solar_console" / "logic.py"
+sys.path.insert(0, str(_PATH.parent))  # so logic.py finds i18n.py when loaded alone
 _spec = importlib.util.spec_from_file_location("hsc_logic", _PATH)
 logic = importlib.util.module_from_spec(_spec)
 sys.modules["hsc_logic"] = logic
@@ -197,3 +198,13 @@ def test_time_zone_and_drift():
     assert logic.drift_status(-120) == "warn"
     assert logic.drift_status(3600) == "bad"
     assert logic.drift_status(None) == "unknown"
+
+
+def test_english_messages():
+    assert logic.check_number(101, 0, 100, "en") == "101 is above the allowed maximum (100)."
+    assert "end-of-discharge" in logic.check_force("discharge", 2000, 5000, 10, None, 20, "en")
+    assert logic.classify_source(from_console=False, matched_call=False, automation_name=None, script_name=None,
+                                 user_name=None, lang="en")[1].startswith("Outside")
+    assert "Battery 1 is full" in logic.battery_layout(_battery_values(3), "en")["notes"][0]
+    assert logic.expert_label("storage_unit_2_pack_3_no", "en") == "Battery 2, module 3: number"
+    assert logic.SETTINGS_BY_KEY["working_mode"].label("en") == "Battery working mode"

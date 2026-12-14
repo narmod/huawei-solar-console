@@ -5,6 +5,11 @@ from __future__ import annotations
 from dataclasses import dataclass
 import re
 
+try:
+    from .i18n import tr
+except ImportError:  # loaded on its own (unit tests without the package)
+    from i18n import tr  # type: ignore[no-redef]
+
 UNAVAILABLE_STATES = {None, "", "unknown", "unavailable"}
 NO_ALARM_STATES = UNAVAILABLE_STATES | {"None", "none", "Aucune", "No alarm"}
 
@@ -22,6 +27,9 @@ class Setting:
     domain: str  # number, select or switch
     label_fr: str
     label_en: str
+
+    def label(self, lang: str = "fr") -> str:
+        return self.label_fr if lang == "fr" else self.label_en
 
 
 # Order matters: the working mode is written last, so that the periods and limits
@@ -114,7 +122,7 @@ def invalid_tou_periods(periods: list[str]) -> list[str]:
     return [p for p in periods if not TOU_PERIOD_RE.match(p)]
 
 
-def compute_diff(saved: dict[str, str | None], current: dict[str, str | None]) -> list[dict]:
+def compute_diff(saved: dict[str, str | None], current: dict[str, str | None], lang: str = "fr") -> list[dict]:
     """List the settings whose current value differs from the saved one.
 
     Settings missing from the backup, or saved while unavailable, are ignored.
@@ -128,7 +136,7 @@ def compute_diff(saved: dict[str, str | None], current: dict[str, str | None]) -
         if not values_equal(setting.domain, before, now):
             diff.append({
                 "key": setting.key,
-                "label": setting.label_fr,
+                "label": setting.label(lang),
                 "saved": before,
                 "current": now,
             })
@@ -155,12 +163,12 @@ FEED_IN_MODES = ("unlimited", "zero", "watts", "percent")
 BACKUP_KEYS = {"id", "created", "label", "settings", "tou"}
 
 
-def check_number(value: float, minimum: float | None, maximum: float | None) -> str | None:
+def check_number(value: float, minimum: float | None, maximum: float | None, lang: str = "fr") -> str | None:
     """Refuse a number outside the bounds the inverter announced."""
     if minimum is not None and value < minimum:
-        return f"{value:g} est sous le minimum autorisé ({minimum:g})."
+        return tr(lang, "{value} est sous le minimum autorisé ({minimum}).", value=f"{value:g}", minimum=f"{minimum:g}")
     if maximum is not None and value > maximum:
-        return f"{value:g} dépasse le maximum autorisé ({maximum:g})."
+        return tr(lang, "{value} dépasse le maximum autorisé ({maximum}).", value=f"{value:g}", maximum=f"{maximum:g}")
     return None
 
 
@@ -171,61 +179,64 @@ def check_force(
     target_soc: float | None,
     duration: int | None,
     end_of_discharge_soc: float | None,
+    lang: str = "fr",
 ) -> str | None:
     """Validate a forced charge/discharge request before sending it to the inverter."""
     if action not in FORCE_ACTIONS:
-        return "Action inconnue (charge ou discharge)."
+        return tr(lang, "Action inconnue (charge ou discharge).")
     if (target_soc is None) == (duration is None):
-        return "Indique soit un SOC cible, soit une durée (pas les deux)."
+        return tr(lang, "Indique soit un SOC cible, soit une durée (pas les deux).")
     if power <= 0:
-        return "La puissance doit être positive."
+        return tr(lang, "La puissance doit être positive.")
     if max_power is not None and power > max_power:
-        return f"{power:g} W dépasse la puissance maximale réglée ({max_power:g} W)."
+        return tr(lang, "{power} W dépasse la puissance maximale réglée ({max_power} W).", power=f"{power:g}", max_power=f"{max_power:g}")
     if duration is not None and not 1 <= duration <= 1440:
-        return "La durée doit être comprise entre 1 et 1440 minutes."
+        return tr(lang, "La durée doit être comprise entre 1 et 1440 minutes.")
     if target_soc is not None:
         if not 0 <= target_soc <= 100:
-            return "Le SOC cible doit être compris entre 0 et 100 %."
+            return tr(lang, "Le SOC cible doit être compris entre 0 et 100 %.")
         if action == "discharge" and end_of_discharge_soc is not None and target_soc < end_of_discharge_soc:
-            return (
-                f"Le SOC cible ({target_soc:g} %) est sous le SOC de fin de décharge "
-                f"({end_of_discharge_soc:g} %) : l'onduleur s'arrêterait avant."
+            return tr(
+                lang,
+                "Le SOC cible ({target} %) est sous le SOC de fin de décharge ({cutoff} %) : l'onduleur s'arrêterait avant.",
+                target=f"{target_soc:g}",
+                cutoff=f"{end_of_discharge_soc:g}",
             )
     return None
 
 
-def check_feed_in(mode: str, value: float | None, rated_power: float | None) -> str | None:
+def check_feed_in(mode: str, value: float | None, rated_power: float | None, lang: str = "fr") -> str | None:
     """Validate a grid feed-in limitation request."""
     if mode not in FEED_IN_MODES:
-        return "Mode inconnu (unlimited, zero, watts ou percent)."
+        return tr(lang, "Mode inconnu (unlimited, zero, watts ou percent).")
     if mode == "watts":
         if value is None or value < 0:
-            return "Indique une puissance positive en W."
+            return tr(lang, "Indique une puissance positive en W.")
         if rated_power is not None and value > rated_power:
-            return f"{value:g} W dépasse la puissance nominale de l'onduleur ({rated_power:g} W)."
+            return tr(lang, "{value} W dépasse la puissance nominale de l'onduleur ({rated} W).", value=f"{value:g}", rated=f"{rated_power:g}")
     if mode == "percent" and (value is None or not 0 <= value <= 100):
-        return "Indique un pourcentage entre 0 et 100."
+        return tr(lang, "Indique un pourcentage entre 0 et 100.")
     return None
 
 
-def check_imported_backup(item: object) -> str | None:
+def check_imported_backup(item: object, lang: str = "fr") -> str | None:
     """Check that an imported backup has the expected shape and only known settings."""
     if not isinstance(item, dict) or not BACKUP_KEYS <= item.keys():
-        return "Format de sauvegarde inconnu."
+        return tr(lang, "Format de sauvegarde inconnu.")
     if not isinstance(item["settings"], dict):
-        return "Réglages illisibles."
+        return tr(lang, "Réglages illisibles.")
     unknown = set(item["settings"]) - set(SETTINGS_BY_KEY)
     if unknown:
-        return "Réglages inconnus : " + ", ".join(sorted(unknown))
+        return tr(lang, "Réglages inconnus : {keys}", keys=", ".join(sorted(unknown)))
     if item["tou"] is not None and (not isinstance(item["tou"], list) or invalid_tou_periods(item["tou"])):
-        return "Périodes TOU invalides."
+        return tr(lang, "Périodes TOU invalides.")
     return None
 
 
-def check_option(value: str, options: list[str] | None) -> str | None:
+def check_option(value: str, options: list[str] | None, lang: str = "fr") -> str | None:
     """Refuse a select option the inverter does not offer."""
     if options is not None and value not in options:
-        return f"« {value} » n'est pas une option valable ({', '.join(options)})."
+        return tr(lang, "« {value} » n'est pas une option valable ({options}).", value=value, options=", ".join(options))
     return None
 
 
@@ -255,23 +266,24 @@ def classify_source(
     automation_name: str | None,
     script_name: str | None,
     user_name: str | None,
+    lang: str = "fr",
 ) -> tuple[str, str]:
-    """Say who changed a setting: (source code, French description).
+    """Say who changed a setting: (source code, description in ``lang``).
 
     A change is "external" only when no service call from Home Assistant asked
     for it just before: FusionSolar, the SUN2000 app or the inverter itself.
     """
     if from_console:
-        return SOURCE_CONSOLE, "Console" + (f" ({user_name})" if user_name else "")
+        return SOURCE_CONSOLE, tr(lang, "Console ({user})", user=user_name) if user_name else tr(lang, "Console")
     if not matched_call:
-        return SOURCE_EXTERNAL, SOURCE_LABELS_FR[SOURCE_EXTERNAL]
+        return SOURCE_EXTERNAL, tr(lang, SOURCE_LABELS_FR[SOURCE_EXTERNAL])
     if automation_name:
-        return SOURCE_AUTOMATION, f"Automatisation « {automation_name} »"
+        return SOURCE_AUTOMATION, tr(lang, "Automatisation « {name} »", name=automation_name)
     if script_name:
-        return SOURCE_SCRIPT, f"Script « {script_name} »"
+        return SOURCE_SCRIPT, tr(lang, "Script « {name} »", name=script_name)
     if user_name:
-        return SOURCE_USER, f"{user_name} (interface Home Assistant)"
-    return SOURCE_HA, SOURCE_LABELS_FR[SOURCE_HA]
+        return SOURCE_USER, tr(lang, "{user} (interface Home Assistant)", user=user_name)
+    return SOURCE_HA, tr(lang, SOURCE_LABELS_FR[SOURCE_HA])
 
 
 # --------------------------------------------------------------------------- optimizer watch
@@ -332,7 +344,7 @@ def _is_empty(value: object) -> bool:
     return value in EMPTY_VALUES or str(value).upper().endswith("NONE")
 
 
-def battery_layout(values: dict[str, object]) -> dict:
+def battery_layout(values: dict[str, object], lang: str = "fr") -> dict:
     """Arrange raw register values into units (towers) and packs, with notes in French.
 
     A unit is "configured" when the inverter has a product model and a number for
@@ -355,19 +367,20 @@ def battery_layout(values: dict[str, object]) -> dict:
     notes = []
     first, second = units
     if not first["configured"]:
-        notes.append("Aucune batterie déclarée sur l'emplacement 1.")
+        notes.append(tr(lang, "Aucune batterie déclarée sur l'emplacement 1."))
     elif first["pack_count"] >= 3:
-        notes.append(
-            "Batterie 1 complète (3 modules sur un module de puissance) : "
-            "pour plus de capacité, il faut une 2e batterie (emplacement 2)."
-        )
+        notes.append(tr(
+            lang,
+            "Batterie 1 complète (3 modules sur un module de puissance) : pour plus de capacité, il faut une 2e batterie (emplacement 2).",
+        ))
     else:
-        notes.append(
-            f"Batterie 1 : {first['pack_count']} module(s) sur 3 possibles. "
-            "Un module de batterie peut encore être ajouté sur cette tour."
-        )
+        notes.append(tr(
+            lang,
+            "Batterie 1 : {count} module(s) sur 3 possibles. Un module de batterie peut encore être ajouté sur cette tour.",
+            count=first["pack_count"],
+        ))
     if first["configured"] and not second["configured"]:
-        notes.append("Emplacement 2 libre : une 2e batterie LUNA2000 peut y être déclarée.")
+        notes.append(tr(lang, "Emplacement 2 libre : une 2e batterie LUNA2000 peut y être déclarée."))
     return {"units": units, "total_packs": total_packs, "notes": notes}
 
 
@@ -388,11 +401,22 @@ EXPERT_REGISTERS: dict[str, tuple[int, int, int, str]] = {
 EXPERT_CONFIRMATION = "J'AI COMPRIS"
 
 
+def expert_label(name: str, lang: str = "fr") -> str:
+    """Human label of an expert register, in ``lang``."""
+    parts = name.split("_")  # storage_unit_<u>_... / storage_unit_<u>_pack_<p>_no
+    unit = int(parts[2])
+    if name.endswith("_product_model"):
+        return tr(lang, "Batterie {unit} : modèle (2 = LUNA2000)", unit=unit)
+    if "_pack_" in name:
+        return tr(lang, "Batterie {unit}, module {pack} : numéro", unit=unit, pack=int(parts[4]))
+    return tr(lang, "Batterie {unit} : numéro", unit=unit)
+
+
 def _unit_of(name: str) -> int:
     return int(name.split("_")[2])
 
 
-def check_expert_write(name: str, value: int, current: dict[str, object]) -> str | None:
+def check_expert_write(name: str, value: int, current: dict[str, object], lang: str = "fr") -> str | None:
     """Guard rails for an expert battery write. Returns a French refusal, or None.
 
     Only EMPTY slots may be filled: the console never changes or removes a battery
@@ -400,35 +424,36 @@ def check_expert_write(name: str, value: int, current: dict[str, object]) -> str
     Order is enforced: model of the unit, then its number, then its packs.
     """
     if name not in EXPERT_REGISTERS:
-        return "Registre non autorisé : seuls les registres de déclaration de batterie sont modifiables."
-    _, minimum, maximum, label = EXPERT_REGISTERS[name]
+        return tr(lang, "Registre non autorisé : seuls les registres de déclaration de batterie sont modifiables.")
+    _, minimum, maximum, _ = EXPERT_REGISTERS[name]
+    label = expert_label(name, lang)
     if not isinstance(value, int) or not minimum <= value <= maximum:
-        return f"{label} : valeur hors plage ({minimum} à {maximum})."
+        return tr(lang, "{label} : valeur hors plage ({minimum} à {maximum}).", label=label, minimum=minimum, maximum=maximum)
     if value == 0:
-        return "Retirer une batterie n'est pas proposé ici : utilise l'app SUN2000."
+        return tr(lang, "Retirer une batterie n'est pas proposé ici : utilise l'app SUN2000.")
     if name not in current:
-        return "Valeur actuelle illisible : relis la batterie avant d'écrire."
+        return tr(lang, "Valeur actuelle illisible : relis la batterie avant d'écrire.")
     if not _is_empty(current[name]):
-        return f"{label} est déjà renseigné ({current[name]}) : la console ne modifie pas une batterie en place."
+        return tr(lang, "{label} est déjà renseigné ({current}) : la console ne modifie pas une batterie en place.", label=label, current=current[name])
     unit = _unit_of(name)
     model = current.get(f"storage_unit_{unit}_product_model")
     if name.endswith("_product_model"):
         if value != 2:
-            return "Seules les batteries Huawei LUNA2000 (valeur 2) sont prises en charge."
+            return tr(lang, "Seules les batteries Huawei LUNA2000 (valeur 2) sont prises en charge.")
         return None
     if _is_empty(model):
-        return f"Déclare d'abord le modèle de la batterie {unit}."
+        return tr(lang, "Déclare d'abord le modèle de la batterie {unit}.", unit=unit)
     if "_pack_" in name and _is_empty(current.get(f"storage_unit_{unit}_no")):
-        return f"Déclare d'abord le numéro de la batterie {unit}."
+        return tr(lang, "Déclare d'abord le numéro de la batterie {unit}.", unit=unit)
     return None
 
 
-def check_time_zone(minutes: int) -> str | None:
+def check_time_zone(minutes: int, lang: str = "fr") -> str | None:
     """Time zone offset in minutes, as the inverter stores it (UTC+1 = 60)."""
     if not -720 <= minutes <= 840:
-        return "Le décalage doit être entre -720 et 840 minutes (UTC-12 à UTC+14)."
+        return tr(lang, "Le décalage doit être entre -720 et 840 minutes (UTC-12 à UTC+14).")
     if minutes % 15:
-        return "Le décalage doit être un multiple de 15 minutes."
+        return tr(lang, "Le décalage doit être un multiple de 15 minutes.")
     return None
 
 

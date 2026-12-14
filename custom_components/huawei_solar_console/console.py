@@ -45,6 +45,7 @@ from .const import (
     VERIFY_DELAY_SECONDS,
 )
 from . import device_access
+from .i18n import lang_of, tr
 from .logic import (
     EXPERT_CONFIRMATION,
     EXPERT_REGISTERS,
@@ -57,6 +58,7 @@ from .logic import (
     battery_layout,
     battery_register_names,
     check_expert_write,
+    expert_label,
     check_number,
     check_option,
     check_time_zone,
@@ -112,6 +114,11 @@ class Console:
         self._optimizer_missing_since: datetime | None = None
         self._optimizer_alert_sent = False
 
+    @property
+    def lang(self) -> str:
+        """Language of messages built here: French for a French server, else English."""
+        return lang_of(self.hass.config.language)
+
     # ----------------------------------------------------------------- storage
 
     async def async_load(self) -> None:
@@ -148,20 +155,20 @@ class Console:
 
     def get_backup(self, backup_id: str | None) -> dict[str, Any]:
         if not self.backups:
-            raise ServiceValidationError("Aucune sauvegarde n'existe encore.")
+            raise ServiceValidationError(tr(self.lang, "Aucune sauvegarde n'existe encore."))
         if backup_id is None:
             return self.backups[-1]
         for backup in self.backups:
             if backup["id"] == backup_id:
                 return backup
-        raise ServiceValidationError(f"Sauvegarde introuvable : {backup_id}")
+        raise ServiceValidationError(tr(self.lang, "Sauvegarde introuvable : {id}", id=backup_id))
 
     def diff(self, backup: dict[str, Any]) -> dict[str, Any]:
         resolved = self.resolved()
         current_tou = self.current_tou(resolved)
         saved_tou = backup.get("tou")
         return {
-            "settings": compute_diff(backup["settings"], self.current_settings(resolved)),
+            "settings": compute_diff(backup["settings"], self.current_settings(resolved), self.lang),
             "tou": None
             if saved_tou is None or saved_tou == current_tou
             else {"saved": saved_tou, "current": current_tou},
@@ -174,7 +181,7 @@ class Console:
         settings = self.current_settings(resolved)
         if not any(value is not None for value in settings.values()):
             raise HomeAssistantError(
-                "L'onduleur ne répond pas : aucun réglage n'est lisible, sauvegarde annulée."
+                tr(self.lang, "L'onduleur ne répond pas : aucun réglage n'est lisible, sauvegarde annulée.")
             )
         backup = {
             "id": uuid.uuid4().hex[:8],
@@ -200,16 +207,16 @@ class Console:
     ) -> None:
         periods = [p.strip() for p in periods if p.strip()]
         if not periods:
-            raise ServiceValidationError("Aucune période TOU fournie.")
+            raise ServiceValidationError(tr(self.lang, "Aucune période TOU fournie."))
         if bad := invalid_tou_periods(periods):
             raise ServiceValidationError(
-                "Périodes au mauvais format (attendu HH:MM-HH:MM/1234567/+ ou -) : " + ", ".join(bad)
+                tr(self.lang, "Périodes au mauvais format (attendu HH:MM-HH:MM/1234567/+ ou -) : {bad}", bad=", ".join(bad))
             )
         resolved = self.resolved()
         if not resolved.battery_device_id:
-            raise HomeAssistantError("Appareil « Batteries » introuvable dans Huawei Solar.")
+            raise HomeAssistantError(tr(self.lang, "Appareil « Batteries » introuvable dans Huawei Solar."))
         if backup_first:
-            await self.async_backup("Avant modification des périodes TOU")
+            await self.async_backup(tr(self.lang, "Avant modification des périodes TOU"))
         await self.hass.services.async_call(
             HUAWEI_DOMAIN,
             "set_tou_periods",
@@ -251,7 +258,7 @@ class Console:
         """Bring the inverter back to a backup. Only differing settings are written."""
         backup = self.get_backup(backup_id)
         if self._lock.locked():
-            raise HomeAssistantError("Une restauration est déjà en cours.")
+            raise HomeAssistantError(tr(self.lang, "Une restauration est déjà en cours."))
         async with self._lock:
             resolved = self.resolved()
             current = self.current_settings(resolved)
@@ -262,7 +269,7 @@ class Console:
                 "backup_id": backup["id"],
                 "dry_run": dry_run,
                 "planned": [
-                    {"key": s.key, "label": s.label_fr, "from": current.get(s.key), "to": backup["settings"][s.key]}
+                    {"key": s.key, "label": s.label(self.lang), "from": current.get(s.key), "to": backup["settings"][s.key]}
                     for s in plan
                 ],
                 "tou_planned": saved_tou if write_tou else None,
@@ -275,7 +282,7 @@ class Console:
                 return result
 
             # Safety copy of what is about to be overwritten.
-            await self.async_backup(f"Automatique avant restauration de {backup['id']}")
+            await self.async_backup(tr(self.lang, "Automatique avant restauration de {id}", id=backup["id"]))
 
             if self.pause_entity:
                 pause_state = self.hass.states.get(self.pause_entity)
@@ -304,31 +311,32 @@ class Console:
                     result["failed"].append({"key": setting.key, "error": str(err)})
 
             await asyncio.sleep(VERIFY_DELAY_SECONDS)
-            result["not_applied"] = compute_diff(backup["settings"], self.current_settings())
+            result["not_applied"] = compute_diff(backup["settings"], self.current_settings(), self.lang)
 
         self._notify_restore(backup, result)
         self.hass.bus.async_fire(EVENT_RESTORED, {"entry_id": self.entry_id, **result})
         return result
 
     def _notify_restore(self, backup: dict[str, Any], result: dict[str, Any]) -> None:
-        lines = [f"Sauvegarde du {backup['created'][:16].replace('T', ' ')} (UTC) restaurée."]
+        lang = self.lang
+        lines = [tr(lang, "Sauvegarde du {date} (UTC) restaurée.", date=backup["created"][:16].replace("T", " "))]
         if result["written"]:
-            labels = [SETTINGS_BY_KEY[k].label_fr if k in SETTINGS_BY_KEY else "Périodes TOU" for k in result["written"]]
-            lines.append("Écrit : " + ", ".join(labels) + ".")
+            labels = [SETTINGS_BY_KEY[k].label(lang) if k in SETTINGS_BY_KEY else tr(lang, "Périodes TOU") for k in result["written"]]
+            lines.append(tr(lang, "Écrit : {items}.", items=", ".join(labels)))
         if result["failed"]:
-            lines.append("⚠️ Échec : " + ", ".join(f["key"] for f in result["failed"]) + ".")
+            lines.append(tr(lang, "⚠️ Échec : {items}.", items=", ".join(f["key"] for f in result["failed"])))
         if result["not_applied"]:
-            lines.append(
-                "⚠️ Toujours différent après relecture : "
-                + ", ".join(f"{d['label']} ({d['current']} au lieu de {d['saved']})" for d in result["not_applied"])
-                + "."
+            items = ", ".join(
+                tr(lang, "{label} ({current} au lieu de {saved})", label=d["label"], current=d["current"], saved=d["saved"])
+                for d in result["not_applied"]
             )
+            lines.append(tr(lang, "⚠️ Toujours différent après relecture : {items}.", items=items))
         else:
-            lines.append("✅ Relecture de l'onduleur conforme à la sauvegarde.")
+            lines.append(tr(lang, "✅ Relecture de l'onduleur conforme à la sauvegarde."))
         if result["paused"]:
-            lines.append(f"La gestion automatique ({result['paused']}) a été mise en pause : réactive-la quand tu veux.")
+            lines.append(tr(lang, "La gestion automatique ({entity}) a été mise en pause : réactive-la quand tu veux.", entity=result["paused"]))
         persistent_notification.async_create(
-            self.hass, "\n\n".join(lines), title="Onduleur – restauration", notification_id=f"{DOMAIN}_restore"
+            self.hass, "\n\n".join(lines), title=tr(lang, "Onduleur – restauration"), notification_id=f"{DOMAIN}_restore"
         )
 
     # ================================================================ v0.2 writes
@@ -346,27 +354,27 @@ class Console:
         """Write one setting after checking it against what the inverter allows."""
         setting = SETTINGS_BY_KEY.get(key)
         if setting is None:
-            raise ServiceValidationError(f"Réglage inconnu : {key}")
+            raise ServiceValidationError(tr(self.lang, "Réglage inconnu : {key}", key=key))
         entity_id = self.resolved().settings.get(key)
         state = self.hass.states.get(entity_id) if entity_id else None
         if state is None or state.state in ("unknown", "unavailable"):
-            raise HomeAssistantError(f"{setting.label_fr} : entité indisponible, rien n'a été écrit.")
+            raise HomeAssistantError(tr(self.lang, "{label} : entité indisponible, rien n'a été écrit.", label=setting.label(self.lang)))
 
         if setting.domain == "number":
             try:
                 number = float(value)
             except (TypeError, ValueError) as err:
-                raise ServiceValidationError(f"{setting.label_fr} : nombre attendu.") from err
-            error = check_number(number, state.attributes.get("min"), state.attributes.get("max"))
+                raise ServiceValidationError(tr(self.lang, "{label} : nombre attendu.", label=setting.label(self.lang))) from err
+            error = check_number(number, state.attributes.get("min"), state.attributes.get("max"), self.lang)
             text = f"{number:g}"
         elif setting.domain == "select":
             text = str(value)
-            error = check_option(text, state.attributes.get("options"))
+            error = check_option(text, state.attributes.get("options"), self.lang)
         else:
             text = "on" if str(value).lower() in ("on", "true", "1") else "off"
             error = None
         if error:
-            raise ServiceValidationError(f"{setting.label_fr} : {error}")
+            raise ServiceValidationError(tr(self.lang, "{label} : {error}", label=setting.label(self.lang), error=error))
         before = normalize(setting.domain, state.state)
         if values_equal(setting.domain, before, normalize(setting.domain, text)):
             return {"key": key, "changed": False}
@@ -375,9 +383,9 @@ class Console:
 
     def _pause_warning(self) -> str | None:
         if self.pause_entity and (state := self.hass.states.get(self.pause_entity)) and state.state == STATE_ON:
-            return (
-                "La gestion automatique est active : elle peut arrêter ou remplacer cette "
-                "commande au prochain changement d'heures creuses / pleines."
+            return tr(
+                self.lang,
+                "La gestion automatique est active : elle peut arrêter ou remplacer cette commande au prochain changement d'heures creuses / pleines.",
             )
         return None
 
@@ -392,11 +400,12 @@ class Console:
         """Forced charge or discharge, until a SOC or for a duration."""
         resolved = self.resolved()
         if not resolved.battery_device_id:
-            raise HomeAssistantError("Appareil « Batteries » introuvable dans Huawei Solar.")
+            raise HomeAssistantError(tr(self.lang, "Appareil « Batteries » introuvable dans Huawei Solar."))
         max_key = "max_charging_power" if action == "charge" else "max_discharging_power"
         error = check_force(
             action, power, self._number_value(max_key), target_soc, duration,
             self._number_value("discharging_cutoff_soc"),
+            self.lang,
         )
         if error:
             raise ServiceValidationError(error)
@@ -410,19 +419,22 @@ class Console:
             HUAWEI_DOMAIN, service, data, blocking=True, context=self._context(context)
         )
         what = "Charge forcée" if action == "charge" else "Décharge forcée"
-        until = f"jusqu'à {target_soc:g} %" if target_soc is not None else f"pendant {duration} min"
-        await self._async_log_action(f"{what} à {power:g} W {until}", context)
+        if target_soc is not None:
+            text = tr(self.lang, what + " à {power} W jusqu'à {soc} %", power=f"{power:g}", soc=f"{target_soc:g}")
+        else:
+            text = tr(self.lang, what + " à {power} W pendant {minutes} min", power=f"{power:g}", minutes=duration)
+        await self._async_log_action(text, context)
         return {"service": service, "warning": self._pause_warning()}
 
     async def async_stop_force_battery(self, context: Context | None = None) -> None:
         resolved = self.resolved()
         if not resolved.battery_device_id:
-            raise HomeAssistantError("Appareil « Batteries » introuvable dans Huawei Solar.")
+            raise HomeAssistantError(tr(self.lang, "Appareil « Batteries » introuvable dans Huawei Solar."))
         await self.hass.services.async_call(
             HUAWEI_DOMAIN, "stop_forcible_charge", {"device_id": resolved.battery_device_id},
             blocking=True, context=self._context(context),
         )
-        await self._async_log_action("Arrêt de la charge / décharge forcée", context)
+        await self._async_log_action(tr(self.lang, "Arrêt de la charge / décharge forcée"), context)
 
     async def async_set_feed_in_limit(
         self, mode: str, value: float | None = None, context: Context | None = None
@@ -434,20 +446,20 @@ class Console:
         """
         resolved = self.resolved()
         if not resolved.inverter_device_id:
-            raise HomeAssistantError("Onduleur introuvable dans Huawei Solar.")
+            raise HomeAssistantError(tr(self.lang, "Onduleur introuvable dans Huawei Solar."))
         rated = None
         if (rated_id := resolved.by_translation_key.get("rated_power")) and (
             rated_state := self.hass.states.get(rated_id)
         ):
             rated = normalize("number", rated_state.state)
-        if error := check_feed_in(mode, value, float(rated) if rated else None):
+        if error := check_feed_in(mode, value, float(rated) if rated else None, self.lang):
             raise ServiceValidationError(error)
-        await self.async_backup("Avant changement de la limitation d'injection")
+        await self.async_backup(tr(self.lang, "Avant changement de la limitation d'injection"))
         data: dict[str, Any] = {"device_id": resolved.inverter_device_id}
         if mode == "unlimited":
-            service, text = "reset_maximum_feed_grid_power", "illimitée"
+            service, text = "reset_maximum_feed_grid_power", tr(self.lang, "illimitée")
         elif mode == "zero":
-            service, text = "set_zero_power_grid_connection", "zéro injection"
+            service, text = "set_zero_power_grid_connection", tr(self.lang, "zéro injection")
         elif mode == "watts":
             service, text = "set_maximum_feed_grid_power", f"{value:g} W"
             data["power"] = int(value)  # type: ignore[arg-type]
@@ -457,7 +469,7 @@ class Console:
         await self.hass.services.async_call(
             HUAWEI_DOMAIN, service, data, blocking=True, context=self._context(context)
         )
-        await self._async_log_action(f"Limitation d'injection : {text}", context)
+        await self._async_log_action(tr(self.lang, "Limitation d'injection : {text}", text=text), context)
         return {"service": service}
 
     # ================================================================ export / import
@@ -482,16 +494,16 @@ class Console:
     async def async_import_backups(self, data: Any) -> dict[str, Any]:
         """Add backups from an exported file. Nothing is written to the inverter."""
         if not isinstance(data, dict) or data.get("format") != "huawei_solar_console_backups":
-            raise ServiceValidationError("Ce fichier n'est pas un export de Huawei Solar Console.")
+            raise ServiceValidationError(tr(self.lang, "Ce fichier n'est pas un export de Huawei Solar Console."))
         items = data.get("backups")
         if not isinstance(items, list):
-            raise ServiceValidationError("Le fichier ne contient aucune sauvegarde.")
+            raise ServiceValidationError(tr(self.lang, "Le fichier ne contient aucune sauvegarde."))
         known = {b["id"] for b in self.backups}
         mine = self.export_backups()["inverter_serial"]
         other = data.get("inverter_serial") and mine and data["inverter_serial"] != mine
         added, skipped, errors = 0, 0, []
         for item in items:
-            if error := check_imported_backup(item):
+            if error := check_imported_backup(item, self.lang):
                 errors.append(error)
                 continue
             if item["id"] in known:
@@ -499,7 +511,7 @@ class Console:
                 continue
             label = item.get("label") or ""
             if other:
-                label = f"[autre onduleur {data['inverter_serial']}] {label}"
+                label = tr(self.lang, "[autre onduleur {serial}] {label}", serial=data["inverter_serial"], label=label)
             self.backups.append({**item, "label": label, "imported": True})
             known.add(item["id"])
             added += 1
@@ -507,7 +519,7 @@ class Console:
         self.backups = self.backups[-MAX_BACKUPS:]
         await self._async_save()
         if added:
-            await self._async_log_action(f"Import de {added} sauvegarde(s)", None)
+            await self._async_log_action(tr(self.lang, "Import de {count} sauvegarde(s)", count=added), None)
         return {"added": added, "skipped": skipped, "errors": errors}
 
     # ================================================================ journal
@@ -575,13 +587,13 @@ class Console:
             # Becoming (un)available is a connection matter, not a change of setting.
             if before is None or after is None or values_equal(setting.domain, before, after):
                 return
-            key, label = setting.key, setting.label_fr
+            key, label = setting.key, setting.label(self.lang)
         else:
             before_list = tou_from_attributes(dict(old.attributes))
             after_list = tou_from_attributes(dict(new.attributes))
             if not before_list or not after_list or before_list == after_list:
                 return
-            key, label = "tou", "Périodes TOU"
+            key, label = "tou", tr(self.lang, "Périodes TOU")
             before, after = ", ".join(before_list), ", ".join(after_list)
 
         # Who asked? huawei_solar refreshes the value a few seconds after the
@@ -607,6 +619,7 @@ class Console:
             automation_name=run[1] if run and run[0] == "automation" else None,
             script_name=run[1] if run and run[0] == "script" else None,
             user_name=await self._async_user_name(context.user_id),
+            lang=self.lang,
         )
         await self._async_add_journal(
             {
@@ -621,8 +634,8 @@ class Console:
         )
         if source == SOURCE_EXTERNAL and self.notify_external:
             await self.async_notify(
-                "Onduleur : réglage changé hors Home Assistant",
-                f"{label} : {before} → {after}. Vérifie FusionSolar ou l'app SUN2000.",
+                tr(self.lang, "Onduleur : réglage changé hors Home Assistant"),
+                tr(self.lang, "{label} : {before} → {after}. Vérifie FusionSolar ou l'app SUN2000.", label=label, before=before, after=after),
             )
 
     async def _async_log_action(self, text: str, context: Context | None) -> None:
@@ -635,7 +648,7 @@ class Console:
                 "from": None,
                 "to": None,
                 "source": "console",
-                "who": "Console" + (f" ({name})" if (name := await self._async_user_name(context.user_id if context else None)) else ""),
+                "who": tr(self.lang, "Console ({user})", user=name) if (name := await self._async_user_name(context.user_id if context else None)) else tr(self.lang, "Console"),
             }
         )
 
@@ -668,7 +681,7 @@ class Console:
         if self.notify_targets:
             self.hass.async_create_task(
                 self.async_notify(
-                    "⚠️ Alarme onduleur",
+                    tr(self.lang, "⚠️ Alarme onduleur"),
                     f"{event.data.get('name')} : {event.data.get('alarm')}",
                 )
             )
@@ -701,9 +714,12 @@ class Console:
             self._optimizer_alert_sent = True
             self.hass.async_create_task(
                 self.async_notify(
-                    "⚠️ Optimiseurs hors ligne",
-                    f"{missing} optimiseur(s) sur {len(resolved.optimizers)} ne répondent plus "
-                    f"depuis {int(waited)} min alors que les panneaux produisent.",
+                    tr(self.lang, "⚠️ Optimiseurs hors ligne"),
+                    tr(
+                        self.lang,
+                        "{missing} optimiseur(s) sur {known} ne répondent plus depuis {minutes} min alors que les panneaux produisent.",
+                        missing=missing, known=len(resolved.optimizers), minutes=int(waited),
+                    ),
                 )
             )
 
@@ -716,15 +732,17 @@ class Console:
     async def async_battery_details(self) -> dict[str, Any]:
         """Units (towers) and packs as the inverter declares them."""
         values, unreadable = await device_access.read_registers(self._device(), battery_register_names())
-        layout = battery_layout(values)
+        layout = battery_layout(values, self.lang)
         layout["unreadable"] = len(unreadable)
         layout["raw"] = {k: v for k, v in values.items() if k in EXPERT_REGISTERS}
         layout["expert_mode"] = self.expert_mode
-        layout["expert_registers"] = {k: {"address": v[0], "min": v[1], "max": v[2], "label": v[3]} for k, v in EXPERT_REGISTERS.items()}
+        layout["expert_registers"] = {
+            k: {"address": v[0], "min": v[1], "max": v[2], "label": expert_label(k, self.lang)} for k, v in EXPERT_REGISTERS.items()
+        }
         return layout
 
     async def async_alarm_history(self, days: int = 30) -> dict[str, Any]:
-        return {"days": days, "alarms": await device_access.alarm_history(self._device(), days)}
+        return {"days": days, "alarms": await device_access.alarm_history(self._device(), days, self.lang)}
 
     async def async_clock(self) -> dict[str, Any]:
         clock = await device_access.read_clock(self._device())
@@ -733,15 +751,15 @@ class Console:
 
     async def async_set_time_zone(self, minutes: int, context: Context | None = None) -> dict[str, Any]:
         """Write the inverter time zone (minutes from UTC). The clock itself is set by the dongle."""
-        if error := check_time_zone(minutes):
+        if error := check_time_zone(minutes, self.lang):
             raise ServiceValidationError(error)
         device = self._device()
         before = (await device_access.read_clock(device))["time_zone_minutes"]
         if before == minutes:
             return {"changed": False}
         if not await device_access.write_time_zone(device, minutes):
-            raise HomeAssistantError("L'onduleur a refusé le changement de fuseau horaire.")
-        await self._async_log_action(f"Fuseau horaire de l'onduleur : {before} → {minutes} min", context)
+            raise HomeAssistantError(tr(self.lang, "L'onduleur a refusé le changement de fuseau horaire."))
+        await self._async_log_action(tr(self.lang, "Fuseau horaire de l'onduleur : {before} → {after} min", before=before, after=minutes), context)
         return {"changed": True, "from": before, "to": minutes}
 
     async def async_expert_battery_write(
@@ -756,19 +774,19 @@ class Console:
         """
         if not self.expert_mode:
             raise ServiceValidationError(
-                "Mode expert désactivé : Paramètres › Appareils et services › Huawei Solar Console › Configurer."
+                tr(self.lang, "Mode expert désactivé : Paramètres › Appareils et services › Huawei Solar Console › Configurer.")
             )
         if (confirmation or "").strip().upper() != EXPERT_CONFIRMATION:
-            raise ServiceValidationError(f"Confirmation manquante : tape « {EXPERT_CONFIRMATION} ».")
+            raise ServiceValidationError(tr(self.lang, "Confirmation manquante : tape « {word} ».", word=EXPERT_CONFIRMATION))
         device = self._device()
         current, _ = await device_access.read_registers(device, list(EXPERT_REGISTERS))
-        if error := check_expert_write(register, value, current):
+        if error := check_expert_write(register, value, current, self.lang):
             raise ServiceValidationError(error)
-        label = EXPERT_REGISTERS[register][3]
+        label = expert_label(register, self.lang)
         before = current[register]
-        await self.async_backup(f"Avant écriture experte : {label}")
-        if not await device_access.write_expert(device, register, value):
-            raise HomeAssistantError("L'onduleur n'a pas confirmé l'écriture.")
+        await self.async_backup(tr(self.lang, "Avant écriture experte : {label}", label=label))
+        if not await device_access.write_expert(device, register, value, self.lang):
+            raise HomeAssistantError(tr(self.lang, "L'onduleur n'a pas confirmé l'écriture."))
         await asyncio.sleep(EXPERT_READBACK_SECONDS)
         readback = (await device_access.read_registers(device, [register]))[0].get(register)
         ok = str(readback) == str(value) or (isinstance(readback, str) and readback.upper().endswith("LUNA2000") and value == 2)
@@ -776,16 +794,18 @@ class Console:
         if not ok:
             # Put the slot back as it was (it was empty, so this cannot harm a battery in use).
             try:
-                await device_access.write_expert(device, register, 0)
+                await device_access.write_expert(device, register, 0, self.lang)
                 undone = True
             except HomeAssistantError as err:
                 _LOGGER.error("Annulation de %s impossible : %s", register, err)
-        text = f"Écriture experte {label} : {before} → {value}" + ("" if ok else f" ; relu {readback}, annulée" if undone else f" ; relu {readback}")
+        text = tr(self.lang, "Écriture experte {label} : {before} → {value}", label=label, before=before, value=value)
+        if not ok:
+            text += tr(self.lang, " ; relu {readback}, annulée" if undone else " ; relu {readback}", readback=readback)
         await self._async_log_action(text, context)
         persistent_notification.async_create(
             self.hass,
-            ("✅ " if ok else "⚠️ ") + text + ".\n\nVérifie l'onglet Batterie, puis la production et la charge dans les heures qui viennent.",
-            title="Onduleur – mode expert",
+            ("✅ " if ok else "⚠️ ") + text + ".\n\n" + tr(self.lang, "Vérifie l'onglet Batterie, puis la production et la charge dans les heures qui viennent."),
+            title=tr(self.lang, "Onduleur – mode expert"),
             notification_id=f"{DOMAIN}_expert",
         )
         return {"register": register, "written": value, "readback": readback, "ok": ok, "undone": undone}
