@@ -20,8 +20,11 @@
       "init": {
         "title": "Huawei inverter console",
         "data": {
-          "pause_entity": "Automatic control switch (optional)"
-        }
+          "pause_entity": "Automatic control switch (optional)",
+          "notify_targets": "Send notifications to (phones…)",
+          "notify_external_changes": "Warn when a setting changes outside Home Assistant (FusionSolar, SUN2000 app)"
+        },
+        "description": "Switch paused during a restore, and notify services for alarms, offline optimizers and changes made outside Home Assistant."
       }
     }
   },
@@ -115,6 +118,112 @@
     "search_optimizers": {
       "name": "Search optimizers (coming)",
       "description": "Reserved: not available yet.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Console",
+          "description": "Only needed with several inverters."
+        }
+      }
+    },
+    "set_setting": {
+      "name": "Change a setting",
+      "description": "Writes an inverter or battery setting after checking it against the limits the inverter reports, and logs it in the journal.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Console",
+          "description": "Only needed with several inverters."
+        },
+        "key": {
+          "name": "Setting",
+          "description": "Setting key (see the documentation)."
+        },
+        "value": {
+          "name": "Value",
+          "description": "Number, option or on/off."
+        }
+      }
+    },
+    "force_battery": {
+      "name": "Forced charge / discharge",
+      "description": "Forces the battery to charge or discharge, up to a SOC or for a duration, with limit checks.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Console",
+          "description": "Only needed with several inverters."
+        },
+        "action": {
+          "name": "Action",
+          "description": "charge or discharge."
+        },
+        "power": {
+          "name": "Power",
+          "description": "In W, at most the configured maximum."
+        },
+        "target_soc": {
+          "name": "Target SOC",
+          "description": "Up to this level (do not combine with duration)."
+        },
+        "duration": {
+          "name": "Duration",
+          "description": "In minutes (do not combine with target SOC)."
+        }
+      }
+    },
+    "stop_force_battery": {
+      "name": "Stop forced charge / discharge",
+      "description": "Stops the running forced command.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Console",
+          "description": "Only needed with several inverters."
+        }
+      }
+    },
+    "set_feed_in_limit": {
+      "name": "Limit grid feed-in",
+      "description": "Unlimited, zero export, in W or in %. A backup is taken first. This depends on your grid connection contract.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Console",
+          "description": "Only needed with several inverters."
+        },
+        "mode": {
+          "name": "Mode",
+          "description": "unlimited, zero, watts or percent."
+        },
+        "value": {
+          "name": "Value",
+          "description": "W or % depending on the mode."
+        }
+      }
+    },
+    "export_backups": {
+      "name": "Export backups",
+      "description": "Returns every backup in a format to keep as a file.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Console",
+          "description": "Only needed with several inverters."
+        }
+      }
+    },
+    "import_backups": {
+      "name": "Import backups",
+      "description": "Adds backups from an export. Nothing is written to the inverter.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Console",
+          "description": "Only needed with several inverters."
+        },
+        "data": {
+          "name": "Content",
+          "description": "Content of the exported file."
+        }
+      }
+    },
+    "test_notification": {
+      "name": "Test notifications",
+      "description": "Sends a test notification to the services chosen in the options.",
       "fields": {
         "config_entry_id": {
           "name": "Console",

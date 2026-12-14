@@ -77,3 +77,68 @@ def test_settings_unique_and_mode_last():
     assert len(keys) == len(set(keys))
     assert keys[-1] == "working_mode"
     assert all(s.domain in {"number", "select", "switch"} for s in logic.SETTINGS)
+
+
+# --------------------------------------------------------------------------- v0.2
+
+
+def test_check_number_bounds():
+    assert logic.check_number(50, 0, 100) is None
+    assert "minimum" in logic.check_number(-1, 0, 100)
+    assert "maximum" in logic.check_number(101, 0, 100)
+    assert logic.check_number(5, None, None) is None
+
+
+def test_check_force_guard_rails():
+    ok = logic.check_force("charge", 3000, 5000, 95, None, 20)
+    assert ok is None
+    assert "dépasse" in logic.check_force("charge", 6000, 5000, 95, None, 20)
+    assert "soit" in logic.check_force("charge", 3000, 5000, 95, 60, 20)
+    assert "soit" in logic.check_force("charge", 3000, 5000, None, None, 20)
+    assert "fin de décharge" in logic.check_force("discharge", 2000, 5000, 10, None, 20)
+    assert logic.check_force("discharge", 2000, 5000, 30, None, 20) is None
+    assert "1440" in logic.check_force("charge", 2000, 5000, None, 2000, 20)
+    assert "inconnue" in logic.check_force("boost", 2000, 5000, 50, None, 20)
+
+
+def test_check_feed_in():
+    assert logic.check_feed_in("unlimited", None, None) is None
+    assert logic.check_feed_in("zero", None, 6000) is None
+    assert logic.check_feed_in("watts", 3000, 6000) is None
+    assert "nominale" in logic.check_feed_in("watts", 7000, 6000)
+    assert "pourcentage" in logic.check_feed_in("percent", 150, None)
+    assert "inconnu" in logic.check_feed_in("half", 1, None)
+
+
+def test_check_imported_backup():
+    good = {"id": "a", "created": "2026-12-14T10:00:00", "label": "", "settings": {"working_mode": "charge"},
+            "tou": ["01:00-05:00/1234567/+"]}
+    assert logic.check_imported_backup(good) is None
+    assert "inconnus" in logic.check_imported_backup({**good, "settings": {"evil": "1"}})
+    assert "TOU" in logic.check_imported_backup({**good, "tou": ["nope"]})
+    assert "Format" in logic.check_imported_backup({"id": "a"})
+
+
+def test_check_option():
+    assert logic.check_option("a", ["a", "b"]) is None
+    assert logic.check_option("c", ["a", "b"])
+    assert logic.check_option("c", None) is None
+
+
+def test_classify_source():
+    assert logic.classify_source(from_console=True, matched_call=True, automation_name=None, script_name=None,
+                                 user_name="Arnaud")[1] == "Console (Arnaud)"
+    assert logic.classify_source(from_console=False, matched_call=False, automation_name=None, script_name=None,
+                                 user_name=None)[0] == logic.SOURCE_EXTERNAL
+    src, who = logic.classify_source(from_console=False, matched_call=True, automation_name="Batterie",
+                                     script_name=None, user_name=None)
+    assert src == logic.SOURCE_AUTOMATION and "Batterie" in who
+    assert logic.classify_source(from_console=False, matched_call=True, automation_name=None, script_name=None,
+                                 user_name="Bob")[0] == logic.SOURCE_USER
+
+
+def test_optimizers_missing_only_in_daylight():
+    assert logic.optimizers_missing("13", 15, "2000", 300) == 2
+    assert logic.optimizers_missing("0", 15, "50", 300) == 0  # night
+    assert logic.optimizers_missing("unavailable", 15, "2000", 300) == 0
+    assert logic.optimizers_missing("15", 15, "2000", 300) == 0

@@ -10,7 +10,14 @@ from homeassistant.config_entries import ConfigEntry, ConfigFlow, ConfigFlowResu
 from homeassistant.core import callback
 from homeassistant.helpers import selector
 
-from .const import CONF_HUAWEI_ENTRY_ID, CONF_PAUSE_ENTITY, DOMAIN, HUAWEI_DOMAIN
+from .const import (
+    CONF_HUAWEI_ENTRY_ID,
+    CONF_NOTIFY_EXTERNAL,
+    CONF_NOTIFY_TARGETS,
+    CONF_PAUSE_ENTITY,
+    DOMAIN,
+    HUAWEI_DOMAIN,
+)
 
 PAUSE_SELECTOR = selector.EntitySelector(
     selector.EntitySelectorConfig(domain=["input_boolean", "switch", "automation"])
@@ -54,13 +61,18 @@ class HuaweiSolarConsoleConfigFlow(ConfigFlow, domain=DOMAIN):
 
 
 class HuaweiSolarConsoleOptionsFlow(OptionsFlow):
-    """Change the automation that is paused during a restore."""
+    """Pause switch for restores, and where to send notifications."""
 
     async def async_step_init(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         if user_input is not None:
             return self.async_create_entry(data=user_input)
-        current = self.config_entry.options.get(
-            CONF_PAUSE_ENTITY, self.config_entry.data.get(CONF_PAUSE_ENTITY)
+        options = self.config_entry.options
+        current = options.get(CONF_PAUSE_ENTITY, self.config_entry.data.get(CONF_PAUSE_ENTITY))
+        # Phones (mobile_app_*) and any other notify service; the generic ones are left out.
+        notify_services = sorted(
+            name
+            for name in self.hass.services.async_services_for_domain("notify")
+            if name not in ("send_message", "persistent_notification")
         )
         schema = vol.Schema(
             {
@@ -68,6 +80,16 @@ class HuaweiSolarConsoleOptionsFlow(OptionsFlow):
                     CONF_PAUSE_ENTITY,
                     description={"suggested_value": current} if current else None,
                 ): PAUSE_SELECTOR,
+                vol.Optional(
+                    CONF_NOTIFY_TARGETS, default=options.get(CONF_NOTIFY_TARGETS, [])
+                ): selector.SelectSelector(
+                    selector.SelectSelectorConfig(
+                        options=notify_services, multiple=True, custom_value=True
+                    )
+                ),
+                vol.Optional(
+                    CONF_NOTIFY_EXTERNAL, default=options.get(CONF_NOTIFY_EXTERNAL, False)
+                ): selector.BooleanSelector(),
             }
         )
         return self.async_show_form(step_id="init", data_schema=schema)

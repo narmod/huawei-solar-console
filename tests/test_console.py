@@ -119,3 +119,77 @@ async def test_set_tou_rejects_bad_format(hass: HomeAssistant) -> None:
 
     with pytest.raises(ServiceValidationError):
         await console.async_set_tou_periods(["01:00-05:00/1234567/+", "nonsense"])
+
+
+async def test_set_setting_checks_bounds_and_journals(hass: HomeAssistant) -> None:
+    import pytest
+    from homeassistant.exceptions import ServiceValidationError
+
+    huawei_id = _setup_registry(hass)
+    console = Console(hass, "console1", huawei_id, None)
+    await console.async_load()
+    resolved = console.resolved()
+    entity = resolved.settings["discharging_cutoff_soc"]
+    hass.states.async_set(entity, "20.0", {"min": 0, "max": 20})
+    unsubs = console.async_start()
+
+    async def record(call: ServiceCall) -> None:
+        hass.states.async_set(call.data["entity_id"], str(call.data["value"]), {"min": 0, "max": 20})
+
+    hass.services.async_register("number", "set_value", record)
+
+    with pytest.raises(ServiceValidationError):
+        await console.async_set_setting("discharging_cutoff_soc", 50)
+    result = await console.async_set_setting("discharging_cutoff_soc", 10)
+    assert result["changed"] is True
+    await hass.async_block_till_done()
+    assert console.journal[-1]["source"] == "console"
+    assert console.journal[-1]["from"] == "20" and console.journal[-1]["to"] == "10"
+
+    # A change with no HA service call before it is "external" (FusionSolar, app…).
+    hass.states.async_set(entity, "15.0", {"min": 0, "max": 20})
+    await hass.async_block_till_done()
+    assert console.journal[-1]["source"] == "external"
+    for unsub in unsubs:
+        unsub()
+
+
+async def test_force_battery_guard_rails(hass: HomeAssistant) -> None:
+    import pytest
+    from homeassistant.exceptions import ServiceValidationError
+
+    console = Console(hass, "console1", _setup_registry(hass), None)
+    await console.async_load()
+    calls: list[ServiceCall] = []
+
+    async def record(call: ServiceCall) -> None:
+        calls.append(call)
+
+    hass.services.async_register("huawei_solar", "forcible_discharge_soc", record)
+    hass.services.async_register("huawei_solar", "forcible_charge", record)
+    # Discharging below the end-of-discharge SOC (20 %) is refused.
+    with pytest.raises(ServiceValidationError):
+        await console.async_force_battery("discharge", 2000, target_soc=10)
+    # Above the max discharging power (5000 W) is refused.
+    with pytest.raises(ServiceValidationError):
+        await console.async_force_battery("discharge", 6000, target_soc=50)
+    await console.async_force_battery("discharge", 2000, target_soc=50)
+    await console.async_force_battery("charge", 2000, duration=30)
+    assert [c.service for c in calls] == ["forcible_discharge_soc", "forcible_charge"]
+    assert calls[0].data["device_id"] == console.resolved().battery_device_id
+    assert console.journal[-1]["key"] == "action"
+
+
+async def test_export_import_roundtrip(hass: HomeAssistant) -> None:
+    console = Console(hass, "console1", _setup_registry(hass), None)
+    await console.async_load()
+    await console.async_backup("one")
+    exported = console.export_backups()
+    other = Console(hass, "console2", console.huawei_entry_id, None)
+    await other.async_load()
+    result = await other.async_import_backups(exported)
+    assert result == {"added": 1, "skipped": 0, "errors": []}
+    again = await other.async_import_backups(exported)
+    assert again["skipped"] == 1
+    bad = {**exported, "backups": [{"id": "x"}]}
+    assert (await other.async_import_backups(bad))["errors"]

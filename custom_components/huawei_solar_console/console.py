@@ -1,24 +1,44 @@
-"""Backups, restore and TOU writes for one huawei_solar inverter."""
+"""Backups, restore, journal, notifications and guarded writes for one inverter.
+
+Every write to the inverter goes through the huawei_solar integration (its
+entities and services): the console never opens its own Modbus connection,
+because the inverter accepts only one.
+
+Guard rails, in the order they are applied:
+1. validation (bounds announced by the inverter, formats, SOC consistency);
+2. automatic backup before anything that is hard to undo;
+3. the write itself, with a context marked as coming from the console;
+4. a journal entry, so every change can be traced and undone.
+"""
 
 from __future__ import annotations
 
 import asyncio
+from collections import deque
+from datetime import datetime, timedelta
 import logging
 from typing import Any
 import uuid
 
 from homeassistant.components import persistent_notification
-from homeassistant.const import STATE_ON
-from homeassistant.core import HomeAssistant
+from homeassistant.const import EVENT_CALL_SERVICE, STATE_ON
+from homeassistant.core import CALLBACK_TYPE, Context, Event, EventStateChangedData, HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
+from homeassistant.helpers.event import async_track_state_change_event, async_track_time_interval
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
 from .const import (
     DOMAIN,
+    EVENT_ALARM,
     EVENT_RESTORED,
     HUAWEI_DOMAIN,
+    JOURNAL_MATCH_SECONDS,
     MAX_BACKUPS,
+    MAX_JOURNAL,
+    OPTIMIZER_ALERT_MIN_PV_W,
+    OPTIMIZER_ALERT_MINUTES,
+    OPTIMIZER_CHECK_MINUTES,
     PAUSE_SETTLE_SECONDS,
     STORAGE_VERSION,
     VERIFY_DELAY_SECONDS,
@@ -26,11 +46,20 @@ from .const import (
 from .logic import (
     SETTINGS,
     SETTINGS_BY_KEY,
+    SOURCE_EXTERNAL,
+    check_feed_in,
+    check_force,
+    check_imported_backup,
+    check_number,
+    check_option,
+    classify_source,
     compute_diff,
     invalid_tou_periods,
     normalize,
+    optimizers_missing,
     restore_plan,
     tou_from_attributes,
+    values_equal,
 )
 from .resolver import Resolved, resolve
 
@@ -46,26 +75,41 @@ class Console:
         entry_id: str,
         huawei_entry_id: str,
         pause_entity: str | None,
+        notify_targets: list[str] | None = None,
+        notify_external: bool = False,
     ) -> None:
         self.hass = hass
         self.entry_id = entry_id
         self.huawei_entry_id = huawei_entry_id
         self.pause_entity = pause_entity
+        self.notify_targets = list(notify_targets or [])
+        self.notify_external = notify_external
         self._store: Store[dict[str, Any]] = Store(
             hass, STORAGE_VERSION, f"{DOMAIN}.{entry_id}"
         )
         self.backups: list[dict[str, Any]] = []
+        self.journal: list[dict[str, Any]] = []
         self._lock = asyncio.Lock()
         self.listeners: list = []
+        # Contexts created by the console for its own writes.
+        self._own_contexts: deque[str] = deque(maxlen=50)
+        # Recent HA service calls on watched entities: entity_id -> (time, context).
+        self._recent_calls: dict[str, tuple[datetime, Context]] = {}
+        # Context id -> automation / script name, learnt from their start events.
+        self._runs: dict[str, tuple[str, str]] = {}
+        self._watched: set[str] = set()
+        self._optimizer_missing_since: datetime | None = None
+        self._optimizer_alert_sent = False
 
     # ----------------------------------------------------------------- storage
 
     async def async_load(self) -> None:
         data = await self._store.async_load() or {}
         self.backups = data.get("backups", [])
+        self.journal = data.get("journal", [])
 
     async def _async_save(self) -> None:
-        await self._store.async_save({"backups": self.backups})
+        await self._store.async_save({"backups": self.backups, "journal": self.journal})
         for listener in self.listeners:
             listener()
 
@@ -140,7 +184,9 @@ class Console:
 
     # ----------------------------------------------------------------- writes
 
-    async def async_set_tou_periods(self, periods: list[str], *, backup_first: bool = True) -> None:
+    async def async_set_tou_periods(
+        self, periods: list[str], *, backup_first: bool = True, context: Context | None = None
+    ) -> None:
         periods = [p.strip() for p in periods if p.strip()]
         if not periods:
             raise ServiceValidationError("Aucune période TOU fournie.")
@@ -158,20 +204,37 @@ class Console:
             "set_tou_periods",
             {"device_id": resolved.battery_device_id, "periods": "\n".join(periods)},
             blocking=True,
+            context=self._context(context),
         )
 
-    async def _async_write(self, entity_id: str, domain: str, value: str) -> None:
+    def _context(self, parent: Context | None = None) -> Context:
+        """A context marked as ours, so the journal can say "Console"."""
+        context = Context(
+            user_id=parent.user_id if parent else None,
+            parent_id=parent.id if parent else None,
+        )
+        self._own_contexts.append(context.id)
+        return context
+
+    async def _async_write(
+        self, entity_id: str, domain: str, value: str, context: Context | None = None
+    ) -> None:
+        context = context or self._context()
         if domain == "number":
             await self.hass.services.async_call(
-                "number", "set_value", {"entity_id": entity_id, "value": float(value)}, blocking=True
+                "number", "set_value", {"entity_id": entity_id, "value": float(value)},
+                blocking=True, context=context,
             )
         elif domain == "select":
             await self.hass.services.async_call(
-                "select", "select_option", {"entity_id": entity_id, "option": value}, blocking=True
+                "select", "select_option", {"entity_id": entity_id, "option": value},
+                blocking=True, context=context,
             )
         elif domain == "switch":
             service = "turn_on" if value == STATE_ON else "turn_off"
-            await self.hass.services.async_call("switch", service, {"entity_id": entity_id}, blocking=True)
+            await self.hass.services.async_call(
+                "switch", service, {"entity_id": entity_id}, blocking=True, context=context
+            )
 
     async def async_restore(self, backup_id: str | None, dry_run: bool = False) -> dict[str, Any]:
         """Bring the inverter back to a backup. Only differing settings are written."""
@@ -256,6 +319,382 @@ class Console:
         persistent_notification.async_create(
             self.hass, "\n\n".join(lines), title="Onduleur – restauration", notification_id=f"{DOMAIN}_restore"
         )
+
+    # ================================================================ v0.2 writes
+    # Each public write below validates first, then backs up when the change is
+    # hard to undo, and only then talks to huawei_solar.
+
+    def _number_value(self, key: str) -> float | None:
+        """Current value of a number setting, or None if unknown."""
+        entity_id = self.resolved().settings.get(key)
+        state = self.hass.states.get(entity_id) if entity_id else None
+        value = normalize("number", state.state if state else None)
+        return float(value) if value is not None else None
+
+    async def async_set_setting(self, key: str, value: Any, context: Context | None = None) -> dict[str, Any]:
+        """Write one setting after checking it against what the inverter allows."""
+        setting = SETTINGS_BY_KEY.get(key)
+        if setting is None:
+            raise ServiceValidationError(f"Réglage inconnu : {key}")
+        entity_id = self.resolved().settings.get(key)
+        state = self.hass.states.get(entity_id) if entity_id else None
+        if state is None or state.state in ("unknown", "unavailable"):
+            raise HomeAssistantError(f"{setting.label_fr} : entité indisponible, rien n'a été écrit.")
+
+        if setting.domain == "number":
+            try:
+                number = float(value)
+            except (TypeError, ValueError) as err:
+                raise ServiceValidationError(f"{setting.label_fr} : nombre attendu.") from err
+            error = check_number(number, state.attributes.get("min"), state.attributes.get("max"))
+            text = f"{number:g}"
+        elif setting.domain == "select":
+            text = str(value)
+            error = check_option(text, state.attributes.get("options"))
+        else:
+            text = "on" if str(value).lower() in ("on", "true", "1") else "off"
+            error = None
+        if error:
+            raise ServiceValidationError(f"{setting.label_fr} : {error}")
+        before = normalize(setting.domain, state.state)
+        if values_equal(setting.domain, before, normalize(setting.domain, text)):
+            return {"key": key, "changed": False}
+        await self._async_write(entity_id, setting.domain, text, self._context(context))
+        return {"key": key, "changed": True, "from": before, "to": text}
+
+    def _pause_warning(self) -> str | None:
+        if self.pause_entity and (state := self.hass.states.get(self.pause_entity)) and state.state == STATE_ON:
+            return (
+                "La gestion automatique est active : elle peut arrêter ou remplacer cette "
+                "commande au prochain changement d'heures creuses / pleines."
+            )
+        return None
+
+    async def async_force_battery(
+        self,
+        action: str,
+        power: float,
+        target_soc: float | None = None,
+        duration: int | None = None,
+        context: Context | None = None,
+    ) -> dict[str, Any]:
+        """Forced charge or discharge, until a SOC or for a duration."""
+        resolved = self.resolved()
+        if not resolved.battery_device_id:
+            raise HomeAssistantError("Appareil « Batteries » introuvable dans Huawei Solar.")
+        max_key = "max_charging_power" if action == "charge" else "max_discharging_power"
+        error = check_force(
+            action, power, self._number_value(max_key), target_soc, duration,
+            self._number_value("discharging_cutoff_soc"),
+        )
+        if error:
+            raise ServiceValidationError(error)
+        service = f"forcible_{action}" + ("_soc" if target_soc is not None else "")
+        data: dict[str, Any] = {"device_id": resolved.battery_device_id, "power": int(power)}
+        if target_soc is not None:
+            data["target_soc"] = target_soc
+        else:
+            data["duration"] = duration
+        await self.hass.services.async_call(
+            HUAWEI_DOMAIN, service, data, blocking=True, context=self._context(context)
+        )
+        what = "Charge forcée" if action == "charge" else "Décharge forcée"
+        until = f"jusqu'à {target_soc:g} %" if target_soc is not None else f"pendant {duration} min"
+        await self._async_log_action(f"{what} à {power:g} W {until}", context)
+        return {"service": service, "warning": self._pause_warning()}
+
+    async def async_stop_force_battery(self, context: Context | None = None) -> None:
+        resolved = self.resolved()
+        if not resolved.battery_device_id:
+            raise HomeAssistantError("Appareil « Batteries » introuvable dans Huawei Solar.")
+        await self.hass.services.async_call(
+            HUAWEI_DOMAIN, "stop_forcible_charge", {"device_id": resolved.battery_device_id},
+            blocking=True, context=self._context(context),
+        )
+        await self._async_log_action("Arrêt de la charge / décharge forcée", context)
+
+    async def async_set_feed_in_limit(
+        self, mode: str, value: float | None = None, context: Context | None = None
+    ) -> dict[str, Any]:
+        """Limit what the inverter sends to the grid (unlimited, zero, watts, percent).
+
+        This is a grid-code matter: some contracts require a limit. A backup is
+        taken first and the change is journalled.
+        """
+        resolved = self.resolved()
+        if not resolved.inverter_device_id:
+            raise HomeAssistantError("Onduleur introuvable dans Huawei Solar.")
+        rated = None
+        if (rated_id := resolved.by_translation_key.get("rated_power")) and (
+            rated_state := self.hass.states.get(rated_id)
+        ):
+            rated = normalize("number", rated_state.state)
+        if error := check_feed_in(mode, value, float(rated) if rated else None):
+            raise ServiceValidationError(error)
+        await self.async_backup("Avant changement de la limitation d'injection")
+        data: dict[str, Any] = {"device_id": resolved.inverter_device_id}
+        if mode == "unlimited":
+            service, text = "reset_maximum_feed_grid_power", "illimitée"
+        elif mode == "zero":
+            service, text = "set_zero_power_grid_connection", "zéro injection"
+        elif mode == "watts":
+            service, text = "set_maximum_feed_grid_power", f"{value:g} W"
+            data["power"] = int(value)  # type: ignore[arg-type]
+        else:
+            service, text = "set_maximum_feed_grid_power_percent", f"{value:g} %"
+            data["power_percentage"] = int(value)  # type: ignore[arg-type]
+        await self.hass.services.async_call(
+            HUAWEI_DOMAIN, service, data, blocking=True, context=self._context(context)
+        )
+        await self._async_log_action(f"Limitation d'injection : {text}", context)
+        return {"service": service}
+
+    # ================================================================ export / import
+
+    def export_backups(self) -> dict[str, Any]:
+        """Everything needed to rebuild the backups elsewhere (a JSON file)."""
+        resolved = self.resolved()
+        serial = None
+        if resolved.inverter_device_id:
+            from homeassistant.helpers import device_registry as dr  # noqa: PLC0415
+
+            device = dr.async_get(self.hass).async_get(resolved.inverter_device_id)
+            serial = device.serial_number if device else None
+        return {
+            "format": "huawei_solar_console_backups",
+            "version": 1,
+            "exported": dt_util.utcnow().isoformat(),
+            "inverter_serial": serial,
+            "backups": self.backups,
+        }
+
+    async def async_import_backups(self, data: Any) -> dict[str, Any]:
+        """Add backups from an exported file. Nothing is written to the inverter."""
+        if not isinstance(data, dict) or data.get("format") != "huawei_solar_console_backups":
+            raise ServiceValidationError("Ce fichier n'est pas un export de Huawei Solar Console.")
+        items = data.get("backups")
+        if not isinstance(items, list):
+            raise ServiceValidationError("Le fichier ne contient aucune sauvegarde.")
+        known = {b["id"] for b in self.backups}
+        mine = self.export_backups()["inverter_serial"]
+        other = data.get("inverter_serial") and mine and data["inverter_serial"] != mine
+        added, skipped, errors = 0, 0, []
+        for item in items:
+            if error := check_imported_backup(item):
+                errors.append(error)
+                continue
+            if item["id"] in known:
+                skipped += 1
+                continue
+            label = item.get("label") or ""
+            if other:
+                label = f"[autre onduleur {data['inverter_serial']}] {label}"
+            self.backups.append({**item, "label": label, "imported": True})
+            known.add(item["id"])
+            added += 1
+        self.backups.sort(key=lambda b: b["created"])
+        self.backups = self.backups[-MAX_BACKUPS:]
+        await self._async_save()
+        if added:
+            await self._async_log_action(f"Import de {added} sauvegarde(s)", None)
+        return {"added": added, "skipped": skipped, "errors": errors}
+
+    # ================================================================ journal
+
+    @callback
+    def async_start(self) -> list[CALLBACK_TYPE]:
+        """Start watching settings, alarms and optimizers. Returns the unsubscribers."""
+        resolved = self.resolved()
+        watched = list(resolved.settings.values())
+        if resolved.tou_entity_id:
+            watched.append(resolved.tou_entity_id)
+        self._watched = set(watched)
+        unsubs = [
+            self.hass.bus.async_listen(EVENT_CALL_SERVICE, self._on_call_service),
+            self.hass.bus.async_listen("automation_triggered", self._on_run),
+            self.hass.bus.async_listen("script_started", self._on_run),
+            self.hass.bus.async_listen(EVENT_ALARM, self._on_alarm),
+            async_track_time_interval(
+                self.hass, self._check_optimizers, timedelta(minutes=OPTIMIZER_CHECK_MINUTES)
+            ),
+        ]
+        if watched:
+            unsubs.append(async_track_state_change_event(self.hass, watched, self._on_state_change))
+        return unsubs
+
+    @callback
+    def _on_run(self, event: Event) -> None:
+        """Remember which automation or script owns a context."""
+        kind = "automation" if event.event_type == "automation_triggered" else "script"
+        self._runs[event.context.id] = (kind, event.data.get("name") or event.data.get("entity_id", "?"))
+        if len(self._runs) > 300:
+            self._runs.pop(next(iter(self._runs)))
+
+    @callback
+    def _on_call_service(self, event: Event) -> None:
+        """Remember HA service calls aimed at a watched entity (to tell them from external changes)."""
+        data = event.data.get("service_data") or {}
+        targets = data.get("entity_id")
+        if isinstance(targets, str):
+            targets = [targets]
+        now = dt_util.utcnow()
+        if event.data.get("domain") == HUAWEI_DOMAIN and event.data.get("service") == "set_tou_periods":
+            # huawei_solar services target a device, not an entity: map TOU to its sensor.
+            targets = [self.resolved().tou_entity_id]
+        for entity_id in targets or []:
+            if entity_id in self._watched:
+                self._recent_calls[entity_id] = (now, event.context)
+
+    async def _async_user_name(self, user_id: str | None) -> str | None:
+        if not user_id:
+            return None
+        user = await self.hass.auth.async_get_user(user_id)
+        return user.name if user else None
+
+    @callback
+    def _on_state_change(self, event: Event[EventStateChangedData]) -> None:
+        old, new = event.data["old_state"], event.data["new_state"]
+        if old is None or new is None:
+            return
+        entity_id = new.entity_id
+        by_entity = {v: k for k, v in self.resolved().settings.items()}
+        if entity_id in by_entity:
+            setting = SETTINGS_BY_KEY[by_entity[entity_id]]
+            before, after = normalize(setting.domain, old.state), normalize(setting.domain, new.state)
+            # Becoming (un)available is a connection matter, not a change of setting.
+            if before is None or after is None or values_equal(setting.domain, before, after):
+                return
+            key, label = setting.key, setting.label_fr
+        else:
+            before_list = tou_from_attributes(dict(old.attributes))
+            after_list = tou_from_attributes(dict(new.attributes))
+            if not before_list or not after_list or before_list == after_list:
+                return
+            key, label = "tou", "Périodes TOU"
+            before, after = ", ".join(before_list), ", ".join(after_list)
+
+        # Who asked? huawei_solar refreshes the value a few seconds after the
+        # write, with a fresh context, so the recent service call is the best clue.
+        context = new.context
+        call = self._recent_calls.pop(entity_id, None)
+        if call and (dt_util.utcnow() - call[0]).total_seconds() <= JOURNAL_MATCH_SECONDS:
+            context, matched = call[1], True
+        else:
+            matched = context.user_id is not None or context.parent_id is not None
+        self.hass.async_create_task(
+            self._async_record_change(key, label, before, after, context, matched)
+        )
+
+    async def _async_record_change(
+        self, key: str, label: str, before: str, after: str, context: Context, matched: bool
+    ) -> None:
+        run = self._runs.get(context.id) or (self._runs.get(context.parent_id) if context.parent_id else None)
+        from_console = context.id in self._own_contexts
+        source, who = classify_source(
+            from_console=from_console,
+            matched_call=matched or from_console,
+            automation_name=run[1] if run and run[0] == "automation" else None,
+            script_name=run[1] if run and run[0] == "script" else None,
+            user_name=await self._async_user_name(context.user_id),
+        )
+        await self._async_add_journal(
+            {
+                "time": dt_util.utcnow().isoformat(),
+                "key": key,
+                "label": label,
+                "from": before,
+                "to": after,
+                "source": source,
+                "who": who,
+            }
+        )
+        if source == SOURCE_EXTERNAL and self.notify_external:
+            await self.async_notify(
+                "Onduleur : réglage changé hors Home Assistant",
+                f"{label} : {before} → {after}. Vérifie FusionSolar ou l'app SUN2000.",
+            )
+
+    async def _async_log_action(self, text: str, context: Context | None) -> None:
+        """Journal an action that is not a setting (forced charge, feed-in, import…)."""
+        await self._async_add_journal(
+            {
+                "time": dt_util.utcnow().isoformat(),
+                "key": "action",
+                "label": text,
+                "from": None,
+                "to": None,
+                "source": "console",
+                "who": "Console" + (f" ({name})" if (name := await self._async_user_name(context.user_id if context else None)) else ""),
+            }
+        )
+
+    async def _async_add_journal(self, entry: dict[str, Any]) -> None:
+        self.journal.append(entry)
+        self.journal = self.journal[-MAX_JOURNAL:]
+        await self._async_save()
+
+    # ================================================================ notifications
+
+    async def async_notify(self, title: str, message: str) -> int:
+        """Send to every configured notify service. Returns how many were reached."""
+        sent = 0
+        for target in self.notify_targets:
+            service = target.removeprefix("notify.")
+            if not self.hass.services.has_service("notify", service):
+                _LOGGER.warning("Service de notification introuvable : notify.%s", service)
+                continue
+            try:
+                await self.hass.services.async_call(
+                    "notify", service, {"title": title, "message": message}, blocking=True
+                )
+                sent += 1
+            except HomeAssistantError as err:
+                _LOGGER.warning("Notification vers notify.%s impossible : %s", service, err)
+        return sent
+
+    @callback
+    def _on_alarm(self, event: Event) -> None:
+        if self.notify_targets:
+            self.hass.async_create_task(
+                self.async_notify(
+                    "⚠️ Alarme onduleur",
+                    f"{event.data.get('name')} : {event.data.get('alarm')}",
+                )
+            )
+
+    @callback
+    def _check_optimizers(self, now: datetime | None = None) -> None:
+        """Alert once when optimizers stay offline in daylight."""
+        resolved = self.resolved()
+        online = self.hass.states.get(resolved.online_optimizers_entity_id or "")
+        pv_id = resolved.by_translation_key.get("input_power")
+        pv = self.hass.states.get(pv_id) if pv_id else None
+        pv_w = None
+        if pv is not None:
+            try:
+                factor = 1000 if pv.attributes.get("unit_of_measurement") == "kW" else 1
+                pv_w = str(float(pv.state) * factor)
+            except ValueError:
+                pv_w = None
+        missing = optimizers_missing(
+            online.state if online else None, len(resolved.optimizers), pv_w, OPTIMIZER_ALERT_MIN_PV_W
+        )
+        current = dt_util.utcnow()
+        if not missing:
+            self._optimizer_missing_since = None
+            self._optimizer_alert_sent = False
+            return
+        self._optimizer_missing_since = self._optimizer_missing_since or current
+        waited = (current - self._optimizer_missing_since).total_seconds() / 60
+        if waited >= OPTIMIZER_ALERT_MINUTES and not self._optimizer_alert_sent:
+            self._optimizer_alert_sent = True
+            self.hass.async_create_task(
+                self.async_notify(
+                    "⚠️ Optimiseurs hors ligne",
+                    f"{missing} optimiseur(s) sur {len(resolved.optimizers)} ne répondent plus "
+                    f"depuis {int(waited)} min alors que les panneaux produisent.",
+                )
+            )
 
 
 __all__ = ["Console", "SETTINGS"]

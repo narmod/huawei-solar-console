@@ -20,8 +20,11 @@
       "init": {
         "title": "Console onduleur Huawei",
         "data": {
-          "pause_entity": "Interrupteur de la gestion automatique (facultatif)"
-        }
+          "pause_entity": "Interrupteur de la gestion automatique (facultatif)",
+          "notify_targets": "Envoyer les notifications vers (téléphones…)",
+          "notify_external_changes": "Prévenir quand un réglage change hors Home Assistant (FusionSolar, app SUN2000)"
+        },
+        "description": "Interrupteur mis en pause pendant une restauration, et services de notification pour les alarmes, les optimiseurs hors ligne et les changements faits hors Home Assistant."
       }
     }
   },
@@ -115,6 +118,112 @@
     "search_optimizers": {
       "name": "Rechercher les optimiseurs (bientôt)",
       "description": "Réservé : pas encore disponible.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Console",
+          "description": "À préciser seulement s'il y a plusieurs onduleurs."
+        }
+      }
+    },
+    "set_setting": {
+      "name": "Modifier un réglage",
+      "description": "Écrit un réglage de l'onduleur ou de la batterie après l'avoir comparé aux limites annoncées par l'onduleur, et le note dans le journal.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Console",
+          "description": "À préciser seulement s'il y a plusieurs onduleurs."
+        },
+        "key": {
+          "name": "Réglage",
+          "description": "Clé du réglage (voir la documentation)."
+        },
+        "value": {
+          "name": "Valeur",
+          "description": "Nombre, option ou on/off."
+        }
+      }
+    },
+    "force_battery": {
+      "name": "Charge / décharge forcée",
+      "description": "Force la batterie à charger ou décharger, jusqu'à un SOC ou pendant une durée, avec vérification des limites.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Console",
+          "description": "À préciser seulement s'il y a plusieurs onduleurs."
+        },
+        "action": {
+          "name": "Action",
+          "description": "charge ou discharge."
+        },
+        "power": {
+          "name": "Puissance",
+          "description": "En W, au plus la puissance max réglée."
+        },
+        "target_soc": {
+          "name": "SOC cible",
+          "description": "Jusqu'à ce niveau (ne pas combiner avec la durée)."
+        },
+        "duration": {
+          "name": "Durée",
+          "description": "En minutes (ne pas combiner avec le SOC cible)."
+        }
+      }
+    },
+    "stop_force_battery": {
+      "name": "Arrêter la charge / décharge forcée",
+      "description": "Arrête la commande forcée en cours.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Console",
+          "description": "À préciser seulement s'il y a plusieurs onduleurs."
+        }
+      }
+    },
+    "set_feed_in_limit": {
+      "name": "Limiter l'injection au réseau",
+      "description": "Illimitée, zéro injection, en W ou en %. Une sauvegarde est faite avant. Réglage lié au contrat de raccordement.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Console",
+          "description": "À préciser seulement s'il y a plusieurs onduleurs."
+        },
+        "mode": {
+          "name": "Mode",
+          "description": "unlimited, zero, watts ou percent."
+        },
+        "value": {
+          "name": "Valeur",
+          "description": "W ou % selon le mode."
+        }
+      }
+    },
+    "export_backups": {
+      "name": "Exporter les sauvegardes",
+      "description": "Renvoie toutes les sauvegardes dans un format à garder en fichier.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Console",
+          "description": "À préciser seulement s'il y a plusieurs onduleurs."
+        }
+      }
+    },
+    "import_backups": {
+      "name": "Importer des sauvegardes",
+      "description": "Ajoute des sauvegardes d'un export. Rien n'est écrit dans l'onduleur.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Console",
+          "description": "À préciser seulement s'il y a plusieurs onduleurs."
+        },
+        "data": {
+          "name": "Contenu",
+          "description": "Contenu du fichier exporté."
+        }
+      }
+    },
+    "test_notification": {
+      "name": "Tester les notifications",
+      "description": "Envoie une notification de test aux services choisis dans les options.",
       "fields": {
         "config_entry_id": {
           "name": "Console",

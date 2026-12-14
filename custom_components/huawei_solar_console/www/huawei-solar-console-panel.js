@@ -1,4 +1,10 @@
 // Huawei Solar Console – sidebar panel (no build step, plain web component).
+//
+// Guard rails on the panel side:
+// - every write asks for a confirmation that shows the old and the new value;
+// - settings go through huawei_solar_console.set_setting, which re-checks the
+//   bounds announced by the inverter and journals the change;
+// - sensitive actions (feed-in limit) ask to type a word, not just click OK.
 const DOMAIN = "huawei_solar_console";
 
 const TABS = [
@@ -8,6 +14,8 @@ const TABS = [
   ["optimizers", "Optimiseurs"],
   ["alarms", "Alarmes"],
   ["backups", "Sauvegardes"],
+  ["journal", "Journal"],
+  ["reset", "Compte installateur"],
 ];
 
 const MODE_LABELS = {
@@ -21,6 +29,87 @@ const MODE_LABELS = {
   active_capacity_control: "Contrôle de capacité active",
   apparent_power_limit: "Limite de puissance apparente",
 };
+
+const FEED_IN_LABELS = {
+  unlimited: "Illimitée (tout le surplus part au réseau)",
+  zero: "Zéro injection",
+  watts: "Limitée à une puissance (W)",
+  percent: "Limitée à un pourcentage de la puissance nominale (%)",
+};
+
+// Generic procedure to take back an inverter whose installer is gone.
+// Static text (no personal data): it was given by Huawei support in a ticket and
+// is written so that anyone can follow it. Items may contain simple HTML.
+const RESET_STEPS = [
+  {
+    title: "Avant tout : sauvegarder",
+    items: [
+      "Fais une <b>sauvegarde complète de Home Assistant</b> (Paramètres › Système › Sauvegardes).",
+      "Onglet <b>Sauvegardes</b> : « Sauvegarder maintenant », puis <b>Exporter (fichier)</b> et garde le fichier sur ton ordinateur.",
+      "Onglet <b>Optimiseurs</b> : note le nombre d'optimiseurs et fais une capture d'écran de leurs numéros de série.",
+      "Prends en photo les étiquettes de l'onduleur, de la batterie et du dongle (numéros de série, modèle).",
+      "Dans FusionSolar, exporte ce que tu veux garder (rapports de production) : l'historique de la centrale peut être perdu. Home Assistant garde le sien.",
+    ],
+  },
+  {
+    title: "Ouvrir un ticket au support Huawei",
+    items: [
+      "Contacte le support Huawei FusionSolar de ton pays (site Huawei FusionSolar ou menu Service de l'app) et explique que l'installateur n'existe plus.",
+      "Donne le numéro de série de l'onduleur et une preuve que l'installation t'appartient (facture, contrat).",
+      "Demande-leur aussi : peut-on transférer la centrale à un nouvel installateur sans perdre l'historique ? L'accès installateur sera-t-il possible après la réinitialisation du dongle ?",
+      "Garde le numéro de ticket : la suite doit suivre <b>leurs</b> instructions.",
+    ],
+  },
+  {
+    title: "Dissocier les appareils dans FusionSolar",
+    items: [
+      "Dans l'app FusionSolar, connecté avec <b>ton compte propriétaire</b>, ouvre la centrale puis les appareils.",
+      "Choisis <b>« Dissocier »</b>. N'utilise <b>pas « Supprimer »</b>.",
+    ],
+  },
+  {
+    title: "Réinitialiser le dongle (SDongle)",
+    items: [
+      "Procédure donnée par le support Huawei : onduleur <b>sous tension</b>, débranche puis rebranche le dongle <b>3 fois de suite</b>, en attendant 1 à 2 minutes entre chaque fois, puis une <b>4e fois</b>.",
+      "Les voyants du dongle indiquent la réinitialisation. Si ton ticket donne une autre manipulation pour ton modèle, suis celle du ticket.",
+      "Pendant ce temps, Home Assistant peut perdre l'onduleur quelques minutes : c'est normal.",
+    ],
+  },
+  {
+    title: "Refaire la mise en service en installateur",
+    items: [
+      "Avec l'app <b>SUN2000</b> (ou FusionSolar, mode installateur), connecte-toi au WiFi de l'onduleur (réseau « SUN2000-numéro de série »).",
+      "Connecte-toi en <b>installateur</b>. Si le mot de passe installateur n'a jamais été changé, le mot de passe initial figure dans la documentation Huawei de l'onduleur (guide rapide). Sinon, passe à l'étape « Dernier recours ».",
+      "Choisis un nouveau mot de passe installateur et <b>note-le en lieu sûr</b>.",
+      "Vérifie les appareils : batterie, compteur, et <b>recherche des optimiseurs</b> puis leur implantation. Compare avec le nombre noté à l'étape 1.",
+      "Ne change pas le code réseau (grid code) ni les protections électriques : c'est l'affaire d'un électricien.",
+      "Ferme l'app à la fin : l'onduleur n'accepte qu'une seule connexion, celle de Home Assistant.",
+    ],
+  },
+  {
+    title: "Créer la nouvelle centrale",
+    items: [
+      "Crée une nouvelle centrale dans FusionSolar (compte installateur à ton nom, ou celui d'un nouvel installateur) et rattache ton compte propriétaire.",
+      "L'historique de l'ancienne centrale n'y sera en général pas repris : Home Assistant garde le tien.",
+    ],
+  },
+  {
+    title: "Dernier recours : réinitialiser le mot de passe de l'onduleur",
+    items: [
+      "Seulement si l'accès installateur reste impossible, et uniquement avec le support Huawei.",
+      "Il faut en général un <b>électricien qualifié</b> sur place. <b>N'ouvre jamais l'onduleur</b> toi-même.",
+    ],
+  },
+  {
+    title: "Après : vérifier dans Home Assistant",
+    items: [
+      "L'intégration Huawei Solar se reconnecte toute seule (sinon, recharge-la). Si tu as changé le mot de passe installateur, mets-le à jour dans la configuration de Huawei Solar (reconfigurer) pour garder l'écriture.",
+      "Onglet <b>Optimiseurs</b> : le nombre doit être celui noté à l'étape 1, avec le soleil.",
+      "Onglet <b>Sauvegardes</b> : restaure la dernière sauvegarde. La console montre d'abord ce qui va changer, puis relit l'onduleur.",
+      "Onglet <b>Journal</b> : vérifie que rien n'a été changé sans toi.",
+    ],
+  },
+];
 
 const esc = (v) =>
   String(v ?? "—").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
@@ -125,29 +214,47 @@ class HuaweiSolarConsolePanel extends HTMLElement {
     const s = this._state(setting.entity_id);
     if (!s) return this._row(setting.label, "indisponible");
     const id = esc(setting.entity_id);
+    const key = esc(setting.key);
     let input;
     if (setting.domain === "number") {
       const a = s.attributes;
-      input = `<input type="number" data-entity="${id}" data-domain="number" min="${a.min}" max="${a.max}" step="${a.step}" value="${esc(s.state)}"> ${esc(a.unit_of_measurement || "")}`;
+      input = `<input type="number" data-key="${key}" data-domain="number" min="${a.min}" max="${a.max}" step="${a.step}" value="${esc(s.state)}"> ${esc(a.unit_of_measurement || "")}`;
     } else if (setting.domain === "select") {
-      input = `<select data-entity="${id}" data-domain="select">${(s.attributes.options || [])
+      input = `<select data-key="${key}" data-domain="select">${(s.attributes.options || [])
         .map((o) => `<option value="${esc(o)}" ${o === s.state ? "selected" : ""}>${esc(MODE_LABELS[o] || o)}</option>`)
         .join("")}</select>`;
     } else {
-      input = `<select data-entity="${id}" data-domain="switch"><option value="on" ${s.state === "on" ? "selected" : ""}>Activé</option><option value="off" ${s.state === "off" ? "selected" : ""}>Désactivé</option></select>`;
+      input = `<select data-key="${key}" data-domain="switch"><option value="on" ${s.state === "on" ? "selected" : ""}>Activé</option><option value="off" ${s.state === "off" ? "selected" : ""}>Désactivé</option></select>`;
     }
-    return `<tr><th>${esc(setting.label)}</th><td>${input} <button class="apply" data-entity="${id}">Appliquer</button></td></tr>`;
+    return `<tr><th>${esc(setting.label)}</th><td>${input} <button class="apply" data-key="${key}" data-entity="${id}">Appliquer</button></td></tr>`;
   }
 
   _battery() {
     const keys = ["charge_from_grid", "ess_low_power", "charging_cutoff_soc", "discharging_cutoff_soc", "grid_charge_cutoff_soc",
       "peak_shaving_soc", "max_charging_power", "grid_charging_power", "max_discharging_power", "active_power_derating"];
     const settings = this._info.settings.filter((s) => keys.includes(s.key));
-    const stop = this._info.display.stop_forcible_charge;
     return `${this._autoWarning()}
       <div class="card"><h2>Réglages batterie et puissances</h2><table>${settings.map((s) => this._control(s)).join("")}</table>
-      ${stop ? `<p><button id="stop-forcible">Arrêter la charge forcée</button></p>` : ""}
-      <p class="muted">Chaque écriture demande une confirmation. Pense à sauvegarder avant une série de changements.</p></div>`;
+      <p class="muted">Chaque écriture demande une confirmation, est vérifiée par rapport aux limites de l'onduleur et notée dans le journal.</p></div>
+      ${this._forceCard()}`;
+  }
+
+  _forceCard() {
+    const d = this._info.display;
+    return `<div class="card"><h2>Charge / décharge forcée</h2>
+      <table>
+        ${this._row("En cours", this._val(d.forcible_charge_summary))}
+        ${this._row("Batterie", this._val(d.storage_state_of_capacity))}
+      </table>
+      <p>
+        <select id="force-action"><option value="charge">Charger</option><option value="discharge">Décharger</option></select>
+        à <input type="number" id="force-power" min="100" step="100" value="3000"> W
+        <select id="force-until"><option value="soc">jusqu'à un SOC de</option><option value="duration">pendant (minutes)</option></select>
+        <input type="number" id="force-value" min="1" max="1440" value="95">
+      </p>
+      <p><button id="force-start">Lancer</button> <button id="force-stop" class="delete">Arrêter</button></p>
+      <p class="muted">Garde-fous : la puissance ne peut pas dépasser la puissance max réglée ; une décharge ne peut pas viser un SOC sous le SOC de fin de décharge.
+      La charge depuis le réseau reste plafonnée par l'onduleur (souvent 3 kW). Si une gestion automatique est active, elle peut arrêter la commande au prochain changement d'heures creuses / pleines.</p></div>`;
   }
 
   _modes() {
@@ -165,7 +272,22 @@ class HuaweiSolarConsolePanel extends HTMLElement {
       <div class="card"><h2>Périodes TOU (heures creuses)</h2>
         <p class="muted">Utilisées seulement en mode « Heures creuses (TOU) ». Format : HH:MM-HH:MM/jours/+ (charge) ou - (décharge), 1 = lundi.</p>
         <textarea id="tou" rows="6">${esc(periods.join("\n"))}</textarea>
-        <p><button id="tou-apply">Vérifier, sauvegarder et appliquer</button></p></div>`;
+        <p><button id="tou-apply">Vérifier, sauvegarder et appliquer</button></p></div>
+      ${this._feedInCard()}`;
+  }
+
+  _feedInCard() {
+    const ro = this._info.read_only_controls;
+    const current = ro.active_power_control_mode
+      ? this._row("Réglage actuel", this._val(ro.active_power_control_mode))
+      : `<tr><td colspan="2" class="muted">Pour voir le réglage actuel, active l'entité « Active power control » (catégorie diagnostic) de l'onduleur dans Huawei Solar.</td></tr>`;
+    return `<div class="card"><h2>Limitation d'injection au réseau</h2>
+      <table>${current}${ro.rated_power ? this._row("Puissance nominale", this._val(ro.rated_power)) : ""}</table>
+      <p><select id="feed-mode">${Object.entries(FEED_IN_LABELS).map(([k, l]) => `<option value="${k}">${esc(l)}</option>`).join("")}</select>
+        <input type="number" id="feed-value" min="0" step="100" placeholder="valeur"></p>
+      <p><button id="feed-apply">Appliquer</button></p>
+      <p class="warn">⚠️ Réglage lié à ton contrat de raccordement (Enedis / fournisseur). Ne le change que si tu sais ce que ton contrat impose.
+      Une sauvegarde est faite avant, et il faut taper OUI pour confirmer.</p></div>`;
   }
 
   _optimizers() {
@@ -196,7 +318,15 @@ class HuaweiSolarConsolePanel extends HTMLElement {
     const list = sensor?.attributes.alarms || [];
     return `<div class="card"><h2>Alarmes actives (${list.length})</h2>
       ${list.length ? `<table>${list.map((a) => this._row(a.name, a.alarm)).join("")}</table>` : "<p>✅ Aucune alarme sur l'onduleur ni sur les optimiseurs.</p>"}
-      <p class="muted">Chaque nouvelle alarme déclenche l'événement huawei_solar_console_alarm, utilisable dans une automatisation de notification.</p></div>`;
+      <p class="muted">Chaque nouvelle alarme déclenche aussi l'événement huawei_solar_console_alarm, utilisable dans tes automatisations.</p></div>
+      <div class="card"><h2>Notifications</h2>
+        <table>
+          ${this._row("Envoyées vers", this._info.notify_targets.length ? this._info.notify_targets.join(", ") : "aucun service choisi")}
+          ${this._row("Changement de réglage hors Home Assistant", this._info.notify_external ? "prévenu" : "non")}
+        </table>
+        <p class="muted">Prêtes à l'emploi : nouvelle alarme (onduleur ou optimiseur), optimiseurs hors ligne plus de 30 min en plein jour, et en option un réglage changé depuis FusionSolar ou l'app SUN2000.
+        Choix des téléphones : Paramètres › Appareils et services › Huawei Solar Console › Configurer.</p>
+        <p><button id="notify-test" ${this._info.notify_targets.length ? "" : "disabled"}>Envoyer une notification de test</button></p></div>`;
   }
 
   _backups() {
@@ -206,9 +336,36 @@ class HuaweiSolarConsolePanel extends HTMLElement {
         <td><button class="restore" data-id="${esc(b.id)}">Restaurer</button> <button class="delete" data-id="${esc(b.id)}">Supprimer</button></td></tr>`)
       .join("");
     return `<div class="card"><h2>Sauvegardes des réglages</h2>
-      <p><button id="backup">Sauvegarder maintenant</button></p>
+      <p><button id="backup">Sauvegarder maintenant</button> <button id="export">Exporter (fichier)</button>
+        <label class="file">Importer un fichier <input type="file" id="import" accept=".json,application/json"></label></p>
       ${list.length ? `<table class="grid"><tr><th>Date</th><th>Nom</th><th>Écarts</th><th></th></tr>${rows}</table>` : "<p>Aucune sauvegarde pour l'instant.</p>"}
-      <p class="muted">La restauration montre d'abord ce qui va changer, fait une sauvegarde automatique, met en pause la gestion automatique si elle est configurée, puis relit l'onduleur.</p></div>`;
+      <p class="muted">La restauration montre d'abord ce qui va changer, fait une sauvegarde automatique, met en pause la gestion automatique si elle est configurée, puis relit l'onduleur.
+      L'export crée un fichier à garder hors de Home Assistant (avant une réinstallation, une réinitialisation du compte installateur…). L'import ajoute les sauvegardes sans rien écrire dans l'onduleur.</p></div>`;
+  }
+
+  _journal() {
+    const list = this._info.journal;
+    const rows = list
+      .map((j) => `<tr class="${j.source === "external" ? "warnrow" : ""}"><td>${esc(new Date(j.time).toLocaleString("fr-FR"))}</td><td>${esc(j.label)}</td>
+        <td>${j.from === null ? "" : esc(MODE_LABELS[j.from] || j.from) + " → " + esc(MODE_LABELS[j.to] || j.to)}</td><td>${esc(j.who)}</td></tr>`)
+      .join("");
+    return `<div class="card"><h2>Journal des changements</h2>
+      ${list.length ? `<table class="grid"><tr><th>Date</th><th>Quoi</th><th>Avant → après</th><th>Par</th></tr>${rows}</table>` : "<p>Aucun changement noté depuis l'installation de la v0.2.</p>"}
+      <p class="muted">Chaque réglage modifié est noté, avec son origine : la console, une personne dans Home Assistant, une automatisation, ou « hors Home Assistant » (FusionSolar, app SUN2000, onduleur).
+      Les 300 derniers changements sont gardés.</p></div>`;
+  }
+
+  _reset() {
+    const steps = RESET_STEPS;
+    const done = JSON.parse(localStorage.getItem("hsc-reset-steps") || "{}");
+    return `<div class="card"><h2>Reprendre la main sur l'onduleur (compte installateur)</h2>
+      <p>Pour qui ? Ton installateur a disparu ou ne répond plus, et personne ne connaît le mot de passe installateur de l'onduleur ni le compte FusionSolar de l'installateur.
+      Cette procédure, donnée par le support Huawei, permet de refaire la mise en service à ton nom.</p>
+      <p class="warn">⚠️ Lis tout avant de commencer. Les instructions de ton ticket Huawei passent avant ce guide : les étapes peuvent varier selon le modèle d'onduleur et de dongle.
+      Rien dans cet onglet n'écrit dans l'onduleur.</p></div>
+      ${steps.map((st, i) => `<div class="card step"><h2><label><input type="checkbox" class="reset-step" data-i="${i}" ${done[i] ? "checked" : ""}> ${i + 1}. ${esc(st.title)}</label></h2>
+        <ul>${st.items.map((it) => `<li>${it}</li>`).join("")}</ul></div>`).join("")}
+      <p class="muted">Les cases cochées sont gardées dans ce navigateur, pour reprendre plus tard. <button id="reset-clear" class="delete">Tout décocher</button></p>`;
   }
 
   // ------------------------------------------------------------------ actions
@@ -237,21 +394,94 @@ class HuaweiSolarConsolePanel extends HTMLElement {
     );
     root.querySelectorAll("button.apply").forEach((b) =>
       b.addEventListener("click", () => {
-        const field = root.querySelector(`[data-entity="${b.dataset.entity}"]:not(button)`);
+        const field = root.querySelector(`[data-key="${b.dataset.key}"]:not(button)`);
         const entity = b.dataset.entity;
         const value = field.value;
         const current = this._state(entity)?.state;
-        if (!confirm(`Écrire dans l'onduleur ?\n\n${this._state(entity)?.attributes.friendly_name || entity}\n${current} → ${value}`)) return;
+        const label = this._info.settings.find((x) => x.key === b.dataset.key)?.label || entity;
+        if (!confirm(`Écrire dans l'onduleur ?\n\n${label}\n${MODE_LABELS[current] || current} → ${MODE_LABELS[value] || value}`)) return;
         this._guard(async () => {
-          if (field.dataset.domain === "number") await this._call("number", "set_value", { entity_id: entity, value: Number(value) });
-          else if (field.dataset.domain === "select") await this._call("select", "select_option", { entity_id: entity, option: value });
-          else await this._call("switch", value === "on" ? "turn_on" : "turn_off", { entity_id: entity });
+          const res = await this._call(DOMAIN, "set_setting", { config_entry_id: this._info.entry_id, key: b.dataset.key, value }, true);
+          if (res && !res.changed) alert("Valeur identique : rien n'a été écrit.");
         });
       })
     );
-    root.getElementById("stop-forcible")?.addEventListener("click", () => {
-      if (!confirm("Arrêter la charge forcée en cours ?")) return;
-      this._guard(() => this._call("button", "press", { entity_id: this._info.display.stop_forcible_charge }));
+    root.getElementById("force-until")?.addEventListener("change", (e) => {
+      root.getElementById("force-value").value = e.target.value === "soc" ? 95 : 60;
+    });
+    root.getElementById("force-start")?.addEventListener("click", () => {
+      const action = root.getElementById("force-action").value;
+      const power = Number(root.getElementById("force-power").value);
+      const until = root.getElementById("force-until").value;
+      const value = Number(root.getElementById("force-value").value);
+      const data = { config_entry_id: this._info.entry_id, action, power };
+      if (until === "soc") data.target_soc = value;
+      else data.duration = value;
+      const text = `${action === "charge" ? "Charger" : "Décharger"} la batterie à ${power} W ${until === "soc" ? `jusqu'à ${value} %` : `pendant ${value} min`} ?`;
+      if (!confirm(text)) return;
+      this._guard(async () => {
+        const res = await this._call(DOMAIN, "force_battery", data, true);
+        if (res?.warning) alert("Lancé. ⚠️ " + res.warning);
+      });
+    });
+    root.getElementById("force-stop")?.addEventListener("click", () => {
+      if (!confirm("Arrêter la charge / décharge forcée en cours ?")) return;
+      this._guard(() => this._call(DOMAIN, "stop_force_battery", { config_entry_id: this._info.entry_id }));
+    });
+    root.getElementById("feed-apply")?.addEventListener("click", () => {
+      const mode = root.getElementById("feed-mode").value;
+      const raw = root.getElementById("feed-value").value;
+      const data = { config_entry_id: this._info.entry_id, mode };
+      if (mode === "watts" || mode === "percent") {
+        if (raw === "") return alert("Indique une valeur.");
+        data.value = Number(raw);
+      }
+      const word = prompt(`Limitation d'injection : ${FEED_IN_LABELS[mode]}${data.value !== undefined ? " = " + data.value : ""}\n\nRéglage lié à ton contrat de raccordement. Une sauvegarde est faite avant.\nTape OUI pour confirmer :`);
+      if (word === null) return;
+      if (word.trim().toUpperCase() !== "OUI") return alert("Non confirmé : rien n'a été écrit.");
+      this._guard(() => this._call(DOMAIN, "set_feed_in_limit", data, true));
+    });
+    root.getElementById("notify-test")?.addEventListener("click", () =>
+      this._guard(async () => {
+        const res = await this._call(DOMAIN, "test_notification", { config_entry_id: this._info.entry_id }, true);
+        alert(`Notification envoyée vers ${res.sent} service(s) sur ${res.targets.length}.`);
+      })
+    );
+    root.getElementById("export")?.addEventListener("click", () =>
+      this._guard(async () => {
+        const data = await this._call(DOMAIN, "export_backups", { config_entry_id: this._info.entry_id }, true);
+        const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
+        const a = document.createElement("a");
+        a.href = URL.createObjectURL(blob);
+        a.download = `onduleur-sauvegardes-${new Date().toISOString().slice(0, 10)}.json`;
+        a.click();
+        URL.revokeObjectURL(a.href);
+      })
+    );
+    root.getElementById("import")?.addEventListener("change", (e) => {
+      const file = e.target.files[0];
+      if (!file) return;
+      this._guard(async () => {
+        let data;
+        try {
+          data = JSON.parse(await file.text());
+        } catch (err) {
+          throw new Error("Fichier illisible (JSON attendu).");
+        }
+        const res = await this._call(DOMAIN, "import_backups", { config_entry_id: this._info.entry_id, data }, true);
+        alert(`${res.added} sauvegarde(s) ajoutée(s), ${res.skipped} déjà présente(s)${res.errors.length ? ", " + res.errors.length + " refusée(s) : " + res.errors.join(" ; ") : ""}.`);
+      });
+    });
+    root.querySelectorAll("input.reset-step").forEach((c) =>
+      c.addEventListener("change", () => {
+        const done = JSON.parse(localStorage.getItem("hsc-reset-steps") || "{}");
+        done[c.dataset.i] = c.checked;
+        localStorage.setItem("hsc-reset-steps", JSON.stringify(done));
+      })
+    );
+    root.getElementById("reset-clear")?.addEventListener("click", () => {
+      localStorage.removeItem("hsc-reset-steps");
+      this._render(true);
     });
     root.getElementById("tou-apply")?.addEventListener("click", () => {
       const periods = root.getElementById("tou").value.trim();
@@ -308,6 +538,12 @@ class HuaweiSolarConsolePanel extends HTMLElement {
         th { font-weight:500; width:45%; }
         table.grid th { width:auto; }
         tr.bad td { color:var(--error-color); }
+        tr.warnrow td { color:var(--warning-color, #c77700); }
+        label.file { display:inline-block; background:var(--primary-color); color:var(--text-primary-color, #fff); border-radius:6px; padding:6px 10px; cursor:pointer; }
+        label.file input { display:none; }
+        .step ul { margin:4px 0 0; padding-left:20px; }
+        .step li { margin:4px 0; }
+        .step h2 label { cursor:pointer; }
         input, select, textarea { background:var(--input-fill-color, transparent); color:inherit; border:1px solid var(--divider-color); border-radius:6px; padding:4px 6px; }
         input[type=number] { width:110px; }
         textarea { width:100%; box-sizing:border-box; font-family:monospace; }

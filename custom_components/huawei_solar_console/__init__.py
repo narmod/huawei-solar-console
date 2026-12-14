@@ -18,12 +18,22 @@ from homeassistant.helpers.typing import ConfigType
 from . import websocket
 from .console import Console
 from .const import (
+    ATTR_ACTION,
     ATTR_BACKUP_ID,
     ATTR_CONFIG_ENTRY_ID,
+    ATTR_DATA,
     ATTR_DRY_RUN,
+    ATTR_DURATION,
+    ATTR_KEY,
     ATTR_LABEL,
+    ATTR_MODE,
     ATTR_PERIODS,
+    ATTR_POWER,
+    ATTR_TARGET_SOC,
+    ATTR_VALUE,
     CONF_HUAWEI_ENTRY_ID,
+    CONF_NOTIFY_EXTERNAL,
+    CONF_NOTIFY_TARGETS,
     CONF_PAUSE_ENTITY,
     DOMAIN,
     HUAWEI_DOMAIN,
@@ -33,12 +43,20 @@ from .const import (
     PANEL_URL_PATH,
     SERVICE_BACKUP,
     SERVICE_DELETE_BACKUP,
+    SERVICE_EXPORT_BACKUPS,
+    SERVICE_FORCE_BATTERY,
+    SERVICE_IMPORT_BACKUPS,
     SERVICE_LIST_BACKUPS,
     SERVICE_RESTORE,
     SERVICE_SEARCH_OPTIMIZERS,
+    SERVICE_SET_FEED_IN_LIMIT,
+    SERVICE_SET_SETTING,
     SERVICE_SET_TOU_PERIODS,
+    SERVICE_STOP_FORCE_BATTERY,
+    SERVICE_TEST_NOTIFICATION,
     VERSION,
 )
+from .logic import FEED_IN_MODES, FORCE_ACTIONS, SETTINGS_BY_KEY
 
 PLATFORMS = [Platform.SENSOR]
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
@@ -78,7 +96,45 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
         await _console(call).async_delete_backup(call.data[ATTR_BACKUP_ID])
 
     async def set_tou_periods(call: ServiceCall) -> None:
-        await _console(call).async_set_tou_periods(call.data[ATTR_PERIODS].replace(",", "\n").splitlines())
+        await _console(call).async_set_tou_periods(
+            call.data[ATTR_PERIODS].replace(",", "\n").splitlines(), context=call.context
+        )
+
+    async def set_setting(call: ServiceCall) -> ServiceResponse:
+        return await _console(call).async_set_setting(call.data[ATTR_KEY], call.data[ATTR_VALUE], call.context)
+
+    async def force_battery(call: ServiceCall) -> ServiceResponse:
+        return await _console(call).async_force_battery(
+            call.data[ATTR_ACTION],
+            call.data[ATTR_POWER],
+            call.data.get(ATTR_TARGET_SOC),
+            call.data.get(ATTR_DURATION),
+            call.context,
+        )
+
+    async def stop_force_battery(call: ServiceCall) -> None:
+        await _console(call).async_stop_force_battery(call.context)
+
+    async def set_feed_in_limit(call: ServiceCall) -> ServiceResponse:
+        return await _console(call).async_set_feed_in_limit(
+            call.data[ATTR_MODE], call.data.get(ATTR_VALUE), call.context
+        )
+
+    async def export_backups(call: ServiceCall) -> ServiceResponse:
+        return _console(call).export_backups()
+
+    async def import_backups(call: ServiceCall) -> ServiceResponse:
+        return await _console(call).async_import_backups(call.data[ATTR_DATA])
+
+    async def test_notification(call: ServiceCall) -> ServiceResponse:
+        console = _console(call)
+        if not console.notify_targets:
+            raise ServiceValidationError(
+                "Aucun service de notification choisi : Paramètres > Appareils et services > "
+                "Huawei Solar Console > Configurer."
+            )
+        sent = await console.async_notify("Onduleur : test", "Les notifications de la console fonctionnent ✅")
+        return {"sent": sent, "targets": console.notify_targets}
 
     async def search_optimizers(call: ServiceCall) -> None:
         raise ServiceValidationError(
@@ -111,6 +167,47 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
         schema=vol.Schema({**_ENTRY, vol.Required(ATTR_PERIODS): cv.string}),
     )
     hass.services.async_register(DOMAIN, SERVICE_SEARCH_OPTIMIZERS, search_optimizers, schema=vol.Schema(_ENTRY))
+    hass.services.async_register(
+        DOMAIN, SERVICE_SET_SETTING, set_setting,
+        schema=vol.Schema(
+            {**_ENTRY, vol.Required(ATTR_KEY): vol.In(list(SETTINGS_BY_KEY)), vol.Required(ATTR_VALUE): vol.Any(str, int, float, bool)}
+        ),
+        supports_response=SupportsResponse.OPTIONAL,
+    )
+    hass.services.async_register(
+        DOMAIN, SERVICE_FORCE_BATTERY, force_battery,
+        schema=vol.Schema(
+            {
+                **_ENTRY,
+                vol.Required(ATTR_ACTION): vol.In(FORCE_ACTIONS),
+                vol.Required(ATTR_POWER): vol.All(vol.Coerce(float), vol.Range(min=1)),
+                vol.Exclusive(ATTR_TARGET_SOC, "until"): vol.All(vol.Coerce(float), vol.Range(min=0, max=100)),
+                vol.Exclusive(ATTR_DURATION, "until"): vol.All(vol.Coerce(int), vol.Range(min=1, max=1440)),
+            }
+        ),
+        supports_response=SupportsResponse.OPTIONAL,
+    )
+    hass.services.async_register(DOMAIN, SERVICE_STOP_FORCE_BATTERY, stop_force_battery, schema=vol.Schema(_ENTRY))
+    hass.services.async_register(
+        DOMAIN, SERVICE_SET_FEED_IN_LIMIT, set_feed_in_limit,
+        schema=vol.Schema(
+            {**_ENTRY, vol.Required(ATTR_MODE): vol.In(FEED_IN_MODES), vol.Optional(ATTR_VALUE): vol.Coerce(float)}
+        ),
+        supports_response=SupportsResponse.OPTIONAL,
+    )
+    hass.services.async_register(
+        DOMAIN, SERVICE_EXPORT_BACKUPS, export_backups,
+        schema=vol.Schema(_ENTRY), supports_response=SupportsResponse.ONLY,
+    )
+    hass.services.async_register(
+        DOMAIN, SERVICE_IMPORT_BACKUPS, import_backups,
+        schema=vol.Schema({**_ENTRY, vol.Required(ATTR_DATA): dict}),
+        supports_response=SupportsResponse.OPTIONAL,
+    )
+    hass.services.async_register(
+        DOMAIN, SERVICE_TEST_NOTIFICATION, test_notification,
+        schema=vol.Schema(_ENTRY), supports_response=SupportsResponse.OPTIONAL,
+    )
     return True
 
 
@@ -140,9 +237,14 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConsoleConfigEntry) -> b
         entry.entry_id,
         huawei_entry.entry_id,
         entry.options.get(CONF_PAUSE_ENTITY, entry.data.get(CONF_PAUSE_ENTITY)),
+        entry.options.get(CONF_NOTIFY_TARGETS, []),
+        entry.options.get(CONF_NOTIFY_EXTERNAL, False),
     )
     await console.async_load()
     entry.runtime_data = console
+    # Journal, alarm notifications and optimizer watch; stopped when unloaded.
+    for unsub in console.async_start():
+        entry.async_on_unload(unsub)
 
     if PANEL_URL_PATH not in hass.data.get(frontend.DATA_PANELS, {}):
         await panel_custom.async_register_panel(

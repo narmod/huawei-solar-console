@@ -4,13 +4,26 @@ from __future__ import annotations
 
 DOMAIN = "huawei_solar_console"
 HUAWEI_DOMAIN = "huawei_solar"
-VERSION = "0.1.0"
+VERSION = "0.2.0"
 
 CONF_HUAWEI_ENTRY_ID = "huawei_entry_id"
 CONF_PAUSE_ENTITY = "pause_entity"
+CONF_NOTIFY_TARGETS = "notify_targets"  # notify services, e.g. ["mobile_app_phone"]
+CONF_NOTIFY_EXTERNAL = "notify_external_changes"  # warn when a setting changes outside HA
 
 STORAGE_VERSION = 1
 MAX_BACKUPS = 30
+MAX_JOURNAL = 300  # change journal entries kept in .storage
+
+# A write requested in HA is matched with the state change that follows it
+# during this many seconds (huawei_solar refreshes the value a bit later).
+JOURNAL_MATCH_SECONDS = 90
+
+# Optimizer watch: alert when fewer optimizers are online than known, for this
+# long, while the panels produce at least this DC power (so not at night).
+OPTIMIZER_ALERT_MINUTES = 30
+OPTIMIZER_ALERT_MIN_PV_W = 300
+OPTIMIZER_CHECK_MINUTES = 5
 
 PANEL_URL_PATH = "huawei-solar-console"
 PANEL_COMPONENT = "huawei-solar-console-panel"
@@ -30,9 +43,24 @@ SERVICE_LIST_BACKUPS = "list_backups"
 SERVICE_DELETE_BACKUP = "delete_backup"
 SERVICE_SET_TOU_PERIODS = "set_tou_periods"
 SERVICE_SEARCH_OPTIMIZERS = "search_optimizers"
+SERVICE_SET_SETTING = "set_setting"
+SERVICE_FORCE_BATTERY = "force_battery"
+SERVICE_STOP_FORCE_BATTERY = "stop_force_battery"
+SERVICE_SET_FEED_IN_LIMIT = "set_feed_in_limit"
+SERVICE_EXPORT_BACKUPS = "export_backups"
+SERVICE_IMPORT_BACKUPS = "import_backups"
+SERVICE_TEST_NOTIFICATION = "test_notification"
 
 ATTR_CONFIG_ENTRY_ID = "config_entry_id"
 ATTR_BACKUP_ID = "backup_id"
 ATTR_LABEL = "label"
 ATTR_DRY_RUN = "dry_run"
 ATTR_PERIODS = "periods"
+ATTR_KEY = "key"
+ATTR_VALUE = "value"
+ATTR_ACTION = "action"
+ATTR_POWER = "power"
+ATTR_TARGET_SOC = "target_soc"
+ATTR_DURATION = "duration"
+ATTR_MODE = "mode"
+ATTR_DATA = "data"

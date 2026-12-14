@@ -11,7 +11,7 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 
-from .const import DOMAIN
+from .const import DOMAIN, VERSION
 
 from .logic import SETTINGS
 
@@ -26,7 +26,12 @@ DISPLAY_KEYS = (
     "storage_current_day_discharge_capacity", "forcible_charge_summary", "stop_forcible_charge",
     "storage_capacity_control_periods",
 )
-READ_ONLY_CONTROL_KEYS = ("active_power_limitation_mode", "backup_switch_to_off_grid")
+# Read-only values shown next to the controls. Several are disabled by default in
+# huawei_solar: the panel then explains how to enable them.
+READ_ONLY_CONTROL_KEYS = (
+    "active_power_limitation_mode", "backup_switch_to_off_grid", "active_power_control_mode", "rated_power",
+)
+JOURNAL_SHOWN = 150
 
 
 def async_register(hass: HomeAssistant) -> None:
@@ -64,7 +69,11 @@ def ws_info(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg
         msg["id"],
         {
             "entry_id": console.entry_id,
+            "version": VERSION,
             "pause_entity": console.pause_entity,
+            "notify_targets": console.notify_targets,
+            "notify_external": console.notify_external,
+            "journal": list(reversed(console.journal[-JOURNAL_SHOWN:])),
             "inverter": _device(hass, resolved.inverter_device_id),
             "battery": _device(hass, resolved.battery_device_id),
             "settings": [

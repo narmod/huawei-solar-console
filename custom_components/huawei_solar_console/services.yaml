@@ -61,3 +61,121 @@ search_optimizers:
       selector:
         config_entry:
           integration: huawei_solar_console
+
+set_setting:
+  fields:
+    config_entry_id:
+      selector:
+        config_entry:
+          integration: huawei_solar_console
+    key:
+      required: true
+      selector:
+        select:
+          options:
+            - excess_pv_tou
+            - capacity_control_mode
+            - charge_from_grid
+            - ess_low_power
+            - charging_cutoff_soc
+            - discharging_cutoff_soc
+            - grid_charge_cutoff_soc
+            - peak_shaving_soc
+            - max_charging_power
+            - grid_charging_power
+            - max_discharging_power
+            - active_power_derating
+            - working_mode
+    value:
+      required: true
+      example: "95"
+      selector:
+        text:
+
+force_battery:
+  fields:
+    config_entry_id:
+      selector:
+        config_entry:
+          integration: huawei_solar_console
+    action:
+      required: true
+      selector:
+        select:
+          options:
+            - charge
+            - discharge
+    power:
+      required: true
+      example: 3000
+      selector:
+        number:
+          min: 100
+          max: 10000
+          step: 100
+          unit_of_measurement: W
+    target_soc:
+      selector:
+        number:
+          min: 0
+          max: 100
+          unit_of_measurement: "%"
+    duration:
+      selector:
+        number:
+          min: 1
+          max: 1440
+          unit_of_measurement: min
+
+stop_force_battery:
+  fields:
+    config_entry_id:
+      selector:
+        config_entry:
+          integration: huawei_solar_console
+
+set_feed_in_limit:
+  fields:
+    config_entry_id:
+      selector:
+        config_entry:
+          integration: huawei_solar_console
+    mode:
+      required: true
+      selector:
+        select:
+          options:
+            - unlimited
+            - zero
+            - watts
+            - percent
+    value:
+      selector:
+        number:
+          min: 0
+          max: 100000
+
+export_backups:
+  fields:
+    config_entry_id:
+      selector:
+        config_entry:
+          integration: huawei_solar_console
+
+import_backups:
+  fields:
+    config_entry_id:
+      selector:
+        config_entry:
+          integration: huawei_solar_console
+    data:
+      required: true
+      selector:
+        object:
+
+test_notification:
+  fields:
+    config_entry_id:
+      selector:
+        config_entry:
+          integration: huawei_solar_console

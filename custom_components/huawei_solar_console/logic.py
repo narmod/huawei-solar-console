@@ -144,3 +144,150 @@ def restore_plan(saved: dict[str, str | None], current: dict[str, str | None]) -
 def active_alarms(states: dict[str, str | None]) -> dict[str, str]:
     """Keep only the alarm entities that currently report an alarm."""
     return {entity_id: str(state) for entity_id, state in states.items() if state not in NO_ALARM_STATES}
+
+
+# --------------------------------------------------------------------------- v0.2
+# Validation helpers. They return a French error message, or None when the value
+# is acceptable. Keeping them here (no Home Assistant import) makes them testable.
+
+FORCE_ACTIONS = ("charge", "discharge")
+FEED_IN_MODES = ("unlimited", "zero", "watts", "percent")
+BACKUP_KEYS = {"id", "created", "label", "settings", "tou"}
+
+
+def check_number(value: float, minimum: float | None, maximum: float | None) -> str | None:
+    """Refuse a number outside the bounds the inverter announced."""
+    if minimum is not None and value < minimum:
+        return f"{value:g} est sous le minimum autorisé ({minimum:g})."
+    if maximum is not None and value > maximum:
+        return f"{value:g} dépasse le maximum autorisé ({maximum:g})."
+    return None
+
+
+def check_force(
+    action: str,
+    power: float,
+    max_power: float | None,
+    target_soc: float | None,
+    duration: int | None,
+    end_of_discharge_soc: float | None,
+) -> str | None:
+    """Validate a forced charge/discharge request before sending it to the inverter."""
+    if action not in FORCE_ACTIONS:
+        return "Action inconnue (charge ou discharge)."
+    if (target_soc is None) == (duration is None):
+        return "Indique soit un SOC cible, soit une durée (pas les deux)."
+    if power <= 0:
+        return "La puissance doit être positive."
+    if max_power is not None and power > max_power:
+        return f"{power:g} W dépasse la puissance maximale réglée ({max_power:g} W)."
+    if duration is not None and not 1 <= duration <= 1440:
+        return "La durée doit être comprise entre 1 et 1440 minutes."
+    if target_soc is not None:
+        if not 0 <= target_soc <= 100:
+            return "Le SOC cible doit être compris entre 0 et 100 %."
+        if action == "discharge" and end_of_discharge_soc is not None and target_soc < end_of_discharge_soc:
+            return (
+                f"Le SOC cible ({target_soc:g} %) est sous le SOC de fin de décharge "
+                f"({end_of_discharge_soc:g} %) : l'onduleur s'arrêterait avant."
+            )
+    return None
+
+
+def check_feed_in(mode: str, value: float | None, rated_power: float | None) -> str | None:
+    """Validate a grid feed-in limitation request."""
+    if mode not in FEED_IN_MODES:
+        return "Mode inconnu (unlimited, zero, watts ou percent)."
+    if mode == "watts":
+        if value is None or value < 0:
+            return "Indique une puissance positive en W."
+        if rated_power is not None and value > rated_power:
+            return f"{value:g} W dépasse la puissance nominale de l'onduleur ({rated_power:g} W)."
+    if mode == "percent" and (value is None or not 0 <= value <= 100):
+        return "Indique un pourcentage entre 0 et 100."
+    return None
+
+
+def check_imported_backup(item: object) -> str | None:
+    """Check that an imported backup has the expected shape and only known settings."""
+    if not isinstance(item, dict) or not BACKUP_KEYS <= item.keys():
+        return "Format de sauvegarde inconnu."
+    if not isinstance(item["settings"], dict):
+        return "Réglages illisibles."
+    unknown = set(item["settings"]) - set(SETTINGS_BY_KEY)
+    if unknown:
+        return "Réglages inconnus : " + ", ".join(sorted(unknown))
+    if item["tou"] is not None and (not isinstance(item["tou"], list) or invalid_tou_periods(item["tou"])):
+        return "Périodes TOU invalides."
+    return None
+
+
+def check_option(value: str, options: list[str] | None) -> str | None:
+    """Refuse a select option the inverter does not offer."""
+    if options is not None and value not in options:
+        return f"« {value} » n'est pas une option valable ({', '.join(options)})."
+    return None
+
+
+# --------------------------------------------------------------------------- journal
+
+SOURCE_CONSOLE = "console"
+SOURCE_USER = "user"
+SOURCE_AUTOMATION = "automation"
+SOURCE_SCRIPT = "script"
+SOURCE_HA = "home_assistant"
+SOURCE_EXTERNAL = "external"
+
+SOURCE_LABELS_FR = {
+    SOURCE_CONSOLE: "Console",
+    SOURCE_USER: "Utilisateur",
+    SOURCE_AUTOMATION: "Automatisation",
+    SOURCE_SCRIPT: "Script",
+    SOURCE_HA: "Home Assistant",
+    SOURCE_EXTERNAL: "Hors Home Assistant (FusionSolar, app SUN2000, onduleur)",
+}
+
+
+def classify_source(
+    *,
+    from_console: bool,
+    matched_call: bool,
+    automation_name: str | None,
+    script_name: str | None,
+    user_name: str | None,
+) -> tuple[str, str]:
+    """Say who changed a setting: (source code, French description).
+
+    A change is "external" only when no service call from Home Assistant asked
+    for it just before: FusionSolar, the SUN2000 app or the inverter itself.
+    """
+    if from_console:
+        return SOURCE_CONSOLE, "Console" + (f" ({user_name})" if user_name else "")
+    if not matched_call:
+        return SOURCE_EXTERNAL, SOURCE_LABELS_FR[SOURCE_EXTERNAL]
+    if automation_name:
+        return SOURCE_AUTOMATION, f"Automatisation « {automation_name} »"
+    if script_name:
+        return SOURCE_SCRIPT, f"Script « {script_name} »"
+    if user_name:
+        return SOURCE_USER, f"{user_name} (interface Home Assistant)"
+    return SOURCE_HA, SOURCE_LABELS_FR[SOURCE_HA]
+
+
+# --------------------------------------------------------------------------- optimizer watch
+
+
+def optimizers_missing(online: str | None, known: int, pv_power_w: str | None, min_pv_w: float) -> int:
+    """Number of optimizers missing, or 0 when nothing can be concluded.
+
+    At night or with little sun the optimizers switch off: only count when the
+    panels produce at least ``min_pv_w`` (DC input power, W or kW).
+    """
+    try:
+        online_count = int(float(online))  # type: ignore[arg-type]
+        power = float(pv_power_w)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return 0
+    if power < min_pv_w:
+        return 0
+    return max(known - online_count, 0)
