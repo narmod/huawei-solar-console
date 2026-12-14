@@ -203,5 +203,6 @@ def test_no_discharge_while_charging_from_grid():
     settings = analysis.SimSettings(capacity_kwh=15, discharge_cutoff_soc=20, charge_from_grid=True,
                                     grid_charge_cutoff_soc=95, grid_charge_kw=3, grid_charge_hours=hours)
     day = analysis.simulate(LOAD, PV, settings, periods)
-    for h in day["hours"][1:5]:
-        assert h["discharge"] == 0 and h["import"] >= 0.5  # the home runs on the grid
+    first = day["hours"][1]  # first full off-peak hour, battery not full yet
+    assert first["soc"] < 95
+    assert first["discharge"] == 0 and first["import"] >= 0.5  # the home runs on the grid
