@@ -79,6 +79,31 @@ async def read_registers(device: Any, names: list[str]) -> tuple[dict[str, Any],
     return values, unreadable
 
 
+async def _history_alarms_other_tags(device: Any, start: datetime, end: datetime) -> list[Any] | None:
+    """History alarms with the alternative query tags; None if none works."""
+    from dataclasses import replace  # noqa: PLC0415
+
+    from huawei_solar.files import HistoryAlarmsDataFile  # noqa: PLC0415
+
+    for tag in (0x20, 0x21):
+        try:
+            data = await device.read_file(
+                HistoryAlarmsDataFile.FILE_TYPE,
+                HistoryAlarmsDataFile.query_within_timespan(int(start.timestamp()), int(end.timestamp()), tag=tag),
+            )
+            parsed = HistoryAlarmsDataFile(data)
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.debug("History alarms with query tag %#x refused: %s", tag, err)
+            continue
+        _LOGGER.debug("History alarms read with query tag %#x", tag)
+        transform = getattr(device, "_transform_datetime", lambda value: value)
+        return [
+            replace(alarm, occur_time=transform(alarm.occur_time), recover_time=transform(alarm.recover_time))
+            for alarm in parsed.alarms
+        ]
+    return None
+
+
 async def alarm_history(device: Any, days: int, lang: str = "fr") -> list[dict[str, Any]]:
     """Alarms recorded by the inverter over the last ``days`` days, newest first."""
     from huawei_solar.register_values import HUAWEI_ALARM_CODES  # noqa: PLC0415
@@ -87,8 +112,16 @@ async def alarm_history(device: Any, days: int, lang: str = "fr") -> list[dict[s
     start = end - timedelta(days=days)
     try:
         alarms = await device.get_history_alarms(start, end)
-    except Exception as err:  # noqa: BLE001
-        raise HomeAssistantError(tr(lang, "L'onduleur n'a pas fourni son historique d'alarmes : {error}", error=err)) from err
+    except Exception as first_err:  # noqa: BLE001
+        # huawei-solar asks with query tag 0x24. Some firmwares (seen on a
+        # SUN2000-6KTL-L1) answer IllegalDataValue to it, so try the two other
+        # query tags the library knows (0x20, 0x21) before giving up. These
+        # are read-only file requests.
+        alarms = await _history_alarms_other_tags(device, start, end)
+        if alarms is None:
+            raise HomeAssistantError(
+                tr(lang, "L'onduleur n'a pas fourni son historique d'alarmes : {error}", error=first_err)
+            ) from first_err
     result = []
     for alarm in alarms:
         known = HUAWEI_ALARM_CODES.get(alarm.alarm_id)
@@ -107,25 +140,41 @@ async def alarm_history(device: Any, days: int, lang: str = "fr") -> list[dict[s
     return result
 
 
+def clock_from_raw(raw: int | None, time_zone_minutes: int | None, now_ts: float) -> tuple[datetime | None, float | None, str | None]:
+    """Interpret the raw inverter clock (register 40000, seconds since 1970).
+
+    Huawei firmwares do not agree on what this register holds: some keep UTC,
+    others local wall-clock time. huawei-solar assumes local time, which shows
+    the clock one hour late on an inverter that keeps UTC (seen on a
+    SUN2000-6KTL-L1, whose start-up time is right at the same moment). So both
+    readings are tried and the one closest to Home Assistant's clock is kept.
+    Returns (inverter time in UTC, drift in seconds, "utc" or "local").
+    """
+    if raw is None:
+        return None, None, None
+    candidates = [("utc", raw)]
+    if time_zone_minutes:
+        candidates.append(("local", raw - time_zone_minutes * 60))
+    basis, utc_seconds = min(candidates, key=lambda item: abs(item[1] - now_ts))
+    return datetime.fromtimestamp(utc_seconds, tz=dt_util.UTC), utc_seconds - now_ts, basis
+
+
 async def read_clock(device: Any) -> dict[str, Any]:
     """Inverter clock and time zone, compared with Home Assistant."""
-    values, _ = await read_registers(device, ["system_time", "time_zone"])
-    inverter_time = values.get("system_time")
-    drift = None
-    if inverter_time:
-        parsed = dt_util.parse_datetime(inverter_time)
-        if parsed is not None:
-            if parsed.tzinfo is None:
-                parsed = parsed.replace(tzinfo=dt_util.get_default_time_zone())
-            drift = (parsed - dt_util.utcnow()).total_seconds()
+    values, _ = await read_registers(device, ["system_time_raw", "time_zone"])
+    raw = values.get("system_time_raw")
+    inverter_time, drift, basis = clock_from_raw(
+        raw if isinstance(raw, int) else None, values.get("time_zone"), dt_util.utcnow().timestamp()
+    )
     # Compare with the STANDARD offset (without daylight saving time), so that the
     # console never suggests a summer-time offset as the inverter's time zone.
     now = dt_util.now()
     ha_offset = (now.utcoffset() or timedelta()) - (now.dst() or timedelta())
     return {
-        "inverter_time": inverter_time,
+        "inverter_time": inverter_time.isoformat() if inverter_time else None,
+        "clock_basis": basis,
         "time_zone_minutes": values.get("time_zone"),
-        "ha_time": dt_util.now().isoformat(),
+        "ha_time": now.isoformat(),
         "ha_offset_minutes": int(ha_offset.total_seconds() // 60) if ha_offset else 0,
         "drift_seconds": drift,
     }

@@ -260,3 +260,19 @@ async def test_expert_write_guarded_and_verified(hass: HomeAssistant) -> None:
         assert layout["units"][0]["configured"]
     # Backups were taken before each write.
     assert len(console.backups) == 2
+
+
+def test_clock_from_raw_utc_and_local() -> None:
+    """Register 40000 can hold UTC or local time depending on the firmware."""
+    from custom_components.huawei_solar_console.device_access import clock_from_raw
+
+    now = 1_797_254_580.0  # 14/12/2026 13:23 UTC
+    # Inverter that keeps UTC (seen on a SUN2000-6KTL-L1): no drift, basis utc.
+    when, drift, basis = clock_from_raw(int(now) + 4, 60, now)
+    assert basis == "utc" and abs(drift - 4) < 1
+    assert when.timestamp() == int(now) + 4
+    # Inverter that keeps local wall-clock time (UTC+1).
+    when, drift, basis = clock_from_raw(int(now) + 3600 - 2, 60, now)
+    assert basis == "local" and abs(drift + 2) < 1
+    # Unreadable clock.
+    assert clock_from_raw(None, 60, now) == (None, None, None)
