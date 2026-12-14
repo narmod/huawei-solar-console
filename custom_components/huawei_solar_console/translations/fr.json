@@ -22,7 +22,8 @@
         "data": {
           "pause_entity": "Interrupteur de la gestion automatique (facultatif)",
           "notify_targets": "Envoyer les notifications vers (téléphones…)",
-          "notify_external_changes": "Prévenir quand un réglage change hors Home Assistant (FusionSolar, app SUN2000)"
+          "notify_external_changes": "Prévenir quand un réglage change hors Home Assistant (FusionSolar, app SUN2000)",
+          "expert_mode": "Mode expert : déclarer une nouvelle batterie depuis Home Assistant (expérimental)"
         },
         "description": "Interrupteur mis en pause pendant une restauration, et services de notification pour les alarmes, les optimiseurs hors ligne et les changements faits hors Home Assistant."
       }
@@ -228,6 +229,42 @@
         "config_entry_id": {
           "name": "Console",
           "description": "À préciser seulement s'il y a plusieurs onduleurs."
+        }
+      }
+    },
+    "set_time_zone": {
+      "name": "Régler le fuseau horaire de l'onduleur",
+      "description": "Écrit le décalage horaire de l'onduleur (minutes par rapport à UTC, hors heure d'été).",
+      "fields": {
+        "config_entry_id": {
+          "name": "Console",
+          "description": "À préciser seulement s'il y a plusieurs onduleurs."
+        },
+        "minutes": {
+          "name": "Décalage",
+          "description": "En minutes, multiple de 15 (France : 60)."
+        }
+      }
+    },
+    "expert_battery_write": {
+      "name": "Déclarer une batterie (mode expert)",
+      "description": "Remplit un emplacement de batterie ou de module vide. Mode expert requis, sauvegarde avant, relecture et annulation automatique si la relecture diffère.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Console",
+          "description": "À préciser seulement s'il y a plusieurs onduleurs."
+        },
+        "register": {
+          "name": "Registre",
+          "description": "Emplacement à déclarer."
+        },
+        "value": {
+          "name": "Valeur",
+          "description": "Modèle (2 = LUNA2000) ou numéro."
+        },
+        "confirmation": {
+          "name": "Confirmation",
+          "description": "Tape J'AI COMPRIS."
         }
       }
     }

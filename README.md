@@ -2,7 +2,7 @@
 
 *Français ci-dessous · English below*
 
-> **Statut : expérimental (v0.2).** v0.1 utilisée sur un vrai SUN2000-6KTL-L1 + LUNA2000 ; les nouveautés v0.2 sont testées avec des données simulées.
+> **Statut : expérimental (v0.3).** v0.2 utilisée sur un vrai SUN2000-6KTL-L1 + LUNA2000 ; les nouveautés v0.3 sont testées avec des données simulées. Le mode expert n'a pas encore été essayé sur un vrai onduleur.
 
 Une console « façon app SUN2000 » dans Home Assistant pour les onduleurs Huawei SUN2000 et les batteries LUNA2000.
 Elle **s'appuie sur l'intégration [Huawei Solar](https://github.com/wlcrs/huawei_solar)** et n'ouvre aucune connexion Modbus en plus : l'onduleur n'en accepte qu'une.
@@ -26,11 +26,17 @@ Nouveautés v0.2 :
 - **Limitation d'injection** (illimitée, zéro, W, %) avec sauvegarde avant et confirmation à taper.
 - **Onglet « Compte installateur »** : la procédure pas à pas pour reprendre la main quand l'installateur a disparu (sauvegardes, ticket Huawei, dissociation, réinitialisation du dongle, remise en service, vérifications), avec cases à cocher.
 
+Nouveautés v0.3 (lectures faites à la demande, par la connexion de Huawei Solar) :
+
+- **Onglet « Modules batterie »** : chaque batterie (tour) et chaque module, avec n° de série, firmware, état, SOC, santé, températures, totaux, et une synthèse (tour pleine, emplacement libre…).
+- **Assistant d'ajout de batterie** : étapes (compatibilité, installation par un électricien, mise à jour, relecture) puis, en **mode expert** désactivé par défaut, déclaration d'une batterie ou d'un module. Garde-fous : seuls les emplacements **vides** peuvent être remplis (jamais de modification ni de retrait d'une batterie en place), ordre imposé (modèle, numéro, modules), confirmation à taper, sauvegarde avant, relecture après 5 s et annulation automatique si la relecture ne correspond pas.
+- **Historique des alarmes** enregistré dans l'onduleur (30 jours ou 1 an), avec le nom des alarmes.
+- **Heure de l'onduleur** : écart avec Home Assistant et fuseau horaire, réglable (le fuseau seulement).
+
 Volontairement **non modifiables** : arrêt/démarrage de l'onduleur, bascule hors réseau, code réseau, mise à jour du firmware.
 
 ### Prévu
 
-- v0.3 : lecture des modules et packs batterie, historique des alarmes, heure de l'onduleur (écart et fuseau), assistant d'ajout de batterie en mode expert (désactivé par défaut, liste blanche de registres, sauvegarde et relecture).
 - Recherche d'un nouvel optimiseur (service `search_optimizers` réservé : la commande n'est pas documentée par Huawei).
 
 ## Prérequis
@@ -59,6 +65,8 @@ Volontairement **non modifiables** : arrêt/démarrage de l'onduleur, bascule ho
 | `huawei_solar_console.set_feed_in_limit` | Limitation d'injection (`mode` : unlimited, zero, watts, percent ; `value`) |
 | `huawei_solar_console.export_backups` / `import_backups` | Export / import des sauvegardes |
 | `huawei_solar_console.test_notification` | Envoyer une notification de test |
+| `huawei_solar_console.set_time_zone` | Fuseau horaire de l'onduleur (`minutes`, ex. 60) |
+| `huawei_solar_console.expert_battery_write` | Mode expert : déclarer une batterie ou un module dans un emplacement vide |
 
 ## ⚠️ Avertissement
 
@@ -69,4 +77,4 @@ Ce projet écrit des paramètres dans ton onduleur. Garde l'application SUN2000 
 ## English
 
 A SUN2000-app-like console for Huawei SUN2000 inverters and LUNA2000 batteries, built **on top of the [Huawei Solar](https://github.com/wlcrs/huawei_solar) integration** (no second Modbus connection).
-Sidebar panel, dated settings backups, verified restore, TOU editor with validation, alarm and optimizer sensors, an `huawei_solar_console_alarm` event, forced charge/discharge with guard rails, bound-checked settings writes, ready-made notifications, a change journal (who changed what), backup export/import, grid feed-in limitation, and a step-by-step guide to take back an inverter whose installer is gone. Requires Home Assistant 2026.8+ and Huawei Solar with installer access. Install as a HACS custom repository (category *Integration*). Use at your own risk; not affiliated with Huawei.
+Sidebar panel, dated settings backups, verified restore, TOU editor with validation, alarm and optimizer sensors, an `huawei_solar_console_alarm` event, forced charge/discharge with guard rails, bound-checked settings writes, ready-made notifications, a change journal (who changed what), backup export/import, grid feed-in limitation, a step-by-step guide to take back an inverter whose installer is gone, battery units/packs details, inverter alarm history, inverter clock and time zone, and an expert-mode (off by default) battery declaration wizard that only fills empty slots, with read-back and automatic undo. Requires Home Assistant 2026.8+ and Huawei Solar with installer access. Install as a HACS custom repository (category *Integration*). Use at your own risk; not affiliated with Huawei.

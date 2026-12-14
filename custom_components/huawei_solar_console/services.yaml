@@ -179,3 +179,52 @@ test_notification:
       selector:
         config_entry:
           integration: huawei_solar_console
+
+set_time_zone:
+  fields:
+    config_entry_id:
+      selector:
+        config_entry:
+          integration: huawei_solar_console
+    minutes:
+      required: true
+      example: 60
+      selector:
+        number:
+          min: -720
+          max: 840
+          step: 15
+          unit_of_measurement: min
+
+expert_battery_write:
+  fields:
+    config_entry_id:
+      selector:
+        config_entry:
+          integration: huawei_solar_console
+    register:
+      required: true
+      selector:
+        select:
+          options:
+            - storage_unit_1_product_model
+            - storage_unit_2_product_model
+            - storage_unit_1_no
+            - storage_unit_2_no
+            - storage_unit_1_pack_1_no
+            - storage_unit_1_pack_2_no
+            - storage_unit_1_pack_3_no
+            - storage_unit_2_pack_1_no
+            - storage_unit_2_pack_2_no
+            - storage_unit_2_pack_3_no
+    value:
+      required: true
+      selector:
+        number:
+          min: 1
+          max: 65534
+    confirmation:
+      required: true
+      example: "J'AI COMPRIS"
+      selector:
+        text:

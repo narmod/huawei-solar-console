@@ -11,6 +11,7 @@ from homeassistant.core import callback
 from homeassistant.helpers import selector
 
 from .const import (
+    CONF_EXPERT_MODE,
     CONF_HUAWEI_ENTRY_ID,
     CONF_NOTIFY_EXTERNAL,
     CONF_NOTIFY_TARGETS,
@@ -89,6 +90,10 @@ class HuaweiSolarConsoleOptionsFlow(OptionsFlow):
                 ),
                 vol.Optional(
                     CONF_NOTIFY_EXTERNAL, default=options.get(CONF_NOTIFY_EXTERNAL, False)
+                ): selector.BooleanSelector(),
+                # Expert mode: declaring a new battery from Home Assistant. Off by default.
+                vol.Optional(
+                    CONF_EXPERT_MODE, default=options.get(CONF_EXPERT_MODE, False)
                 ): selector.BooleanSelector(),
             }
         )

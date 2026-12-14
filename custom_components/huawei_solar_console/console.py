@@ -31,6 +31,7 @@ from homeassistant.util import dt as dt_util
 from .const import (
     DOMAIN,
     EVENT_ALARM,
+    EXPERT_READBACK_SECONDS,
     EVENT_RESTORED,
     HUAWEI_DOMAIN,
     JOURNAL_MATCH_SECONDS,
@@ -43,15 +44,23 @@ from .const import (
     STORAGE_VERSION,
     VERIFY_DELAY_SECONDS,
 )
+from . import device_access
 from .logic import (
+    EXPERT_CONFIRMATION,
+    EXPERT_REGISTERS,
     SETTINGS,
     SETTINGS_BY_KEY,
     SOURCE_EXTERNAL,
     check_feed_in,
     check_force,
     check_imported_backup,
+    battery_layout,
+    battery_register_names,
+    check_expert_write,
     check_number,
     check_option,
+    check_time_zone,
+    drift_status,
     classify_source,
     compute_diff,
     invalid_tou_periods,
@@ -77,6 +86,7 @@ class Console:
         pause_entity: str | None,
         notify_targets: list[str] | None = None,
         notify_external: bool = False,
+        expert_mode: bool = False,
     ) -> None:
         self.hass = hass
         self.entry_id = entry_id
@@ -84,6 +94,7 @@ class Console:
         self.pause_entity = pause_entity
         self.notify_targets = list(notify_targets or [])
         self.notify_external = notify_external
+        self.expert_mode = expert_mode
         self._store: Store[dict[str, Any]] = Store(
             hass, STORAGE_VERSION, f"{DOMAIN}.{entry_id}"
         )
@@ -696,5 +707,87 @@ class Console:
                 )
             )
 
+    # ================================================================ v0.3 direct reads
+    # These borrow huawei_solar's connection (see device_access.py).
+
+    def _device(self) -> Any:
+        return device_access.inverter_device(self.hass, self.huawei_entry_id)
+
+    async def async_battery_details(self) -> dict[str, Any]:
+        """Units (towers) and packs as the inverter declares them."""
+        values, unreadable = await device_access.read_registers(self._device(), battery_register_names())
+        layout = battery_layout(values)
+        layout["unreadable"] = len(unreadable)
+        layout["raw"] = {k: v for k, v in values.items() if k in EXPERT_REGISTERS}
+        layout["expert_mode"] = self.expert_mode
+        layout["expert_registers"] = {k: {"address": v[0], "min": v[1], "max": v[2], "label": v[3]} for k, v in EXPERT_REGISTERS.items()}
+        return layout
+
+    async def async_alarm_history(self, days: int = 30) -> dict[str, Any]:
+        return {"days": days, "alarms": await device_access.alarm_history(self._device(), days)}
+
+    async def async_clock(self) -> dict[str, Any]:
+        clock = await device_access.read_clock(self._device())
+        clock["status"] = drift_status(clock["drift_seconds"])
+        return clock
+
+    async def async_set_time_zone(self, minutes: int, context: Context | None = None) -> dict[str, Any]:
+        """Write the inverter time zone (minutes from UTC). The clock itself is set by the dongle."""
+        if error := check_time_zone(minutes):
+            raise ServiceValidationError(error)
+        device = self._device()
+        before = (await device_access.read_clock(device))["time_zone_minutes"]
+        if before == minutes:
+            return {"changed": False}
+        if not await device_access.write_time_zone(device, minutes):
+            raise HomeAssistantError("L'onduleur a refusé le changement de fuseau horaire.")
+        await self._async_log_action(f"Fuseau horaire de l'onduleur : {before} → {minutes} min", context)
+        return {"changed": True, "from": before, "to": minutes}
+
+    async def async_expert_battery_write(
+        self, register: str, value: int, confirmation: str, context: Context | None = None
+    ) -> dict[str, Any]:
+        """Declare a new battery or pack (expert mode only). See logic.check_expert_write.
+
+        Steps: expert mode on + typed confirmation; fresh read of the battery
+        registers; guard rails; backup of the settings and of the old value;
+        write; read back after a few seconds; automatic undo if the read-back
+        differs; journal and persistent notification.
+        """
+        if not self.expert_mode:
+            raise ServiceValidationError(
+                "Mode expert désactivé : Paramètres › Appareils et services › Huawei Solar Console › Configurer."
+            )
+        if (confirmation or "").strip().upper() != EXPERT_CONFIRMATION:
+            raise ServiceValidationError(f"Confirmation manquante : tape « {EXPERT_CONFIRMATION} ».")
+        device = self._device()
+        current, _ = await device_access.read_registers(device, list(EXPERT_REGISTERS))
+        if error := check_expert_write(register, value, current):
+            raise ServiceValidationError(error)
+        label = EXPERT_REGISTERS[register][3]
+        before = current[register]
+        await self.async_backup(f"Avant écriture experte : {label}")
+        if not await device_access.write_expert(device, register, value):
+            raise HomeAssistantError("L'onduleur n'a pas confirmé l'écriture.")
+        await asyncio.sleep(EXPERT_READBACK_SECONDS)
+        readback = (await device_access.read_registers(device, [register]))[0].get(register)
+        ok = str(readback) == str(value) or (isinstance(readback, str) and readback.upper().endswith("LUNA2000") and value == 2)
+        undone = False
+        if not ok:
+            # Put the slot back as it was (it was empty, so this cannot harm a battery in use).
+            try:
+                await device_access.write_expert(device, register, 0)
+                undone = True
+            except HomeAssistantError as err:
+                _LOGGER.error("Annulation de %s impossible : %s", register, err)
+        text = f"Écriture experte {label} : {before} → {value}" + ("" if ok else f" ; relu {readback}, annulée" if undone else f" ; relu {readback}")
+        await self._async_log_action(text, context)
+        persistent_notification.async_create(
+            self.hass,
+            ("✅ " if ok else "⚠️ ") + text + ".\n\nVérifie l'onglet Batterie, puis la production et la charge dans les heures qui viennent.",
+            title="Onduleur – mode expert",
+            notification_id=f"{DOMAIN}_expert",
+        )
+        return {"register": register, "written": value, "readback": readback, "ok": ok, "undone": undone}
 
 __all__ = ["Console", "SETTINGS"]

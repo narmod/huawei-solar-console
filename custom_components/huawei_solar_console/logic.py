@@ -291,3 +291,154 @@ def optimizers_missing(online: str | None, known: int, pv_power_w: str | None, m
     if power < min_pv_w:
         return 0
     return max(known - online_count, 0)
+
+
+# --------------------------------------------------------------------------- v0.3 battery
+# Register names are plain strings here (they are str subclasses in huawei-solar),
+# so this part stays testable without the library.
+
+BATTERY_UNITS = (1, 2)
+BATTERY_PACKS = (1, 2, 3)
+BATTERY_UNIT_FIELDS = (
+    "product_model", "no", "serial_number", "software_version", "bms_version", "connect_status",
+    "running_status", "state_of_capacity", "state_of_health", "battery_temperature",
+    "total_charge", "total_discharge",
+)
+BATTERY_PACK_FIELDS = (
+    "no", "serial_number", "model_name", "firmware_version", "working_status",
+    "state_of_capacity", "maximum_temperature", "total_charge", "total_discharge",
+)
+EMPTY_VALUES = (None, 0, "0", "", "None", "NONE", "none")
+
+
+def battery_register(unit: int, field: str, pack: int | None = None) -> str:
+    """huawei-solar register name of a battery unit (tower) or pack field."""
+    if pack is None:
+        return f"storage_unit_{unit}_{field}"
+    if field == "no":
+        return f"storage_unit_{unit}_pack_{pack}_no"
+    return f"storage_unit_{unit}_battery_pack_{pack}_{field}"
+
+
+def battery_register_names() -> list[str]:
+    """Every register the battery page reads (unknown ones are skipped at runtime)."""
+    names = [battery_register(u, f) for u in BATTERY_UNITS for f in BATTERY_UNIT_FIELDS]
+    names += [battery_register(u, f, p) for u in BATTERY_UNITS for p in BATTERY_PACKS for f in BATTERY_PACK_FIELDS]
+    names.append("storage_unit_1_pack_4_no")
+    return names
+
+
+def _is_empty(value: object) -> bool:
+    return value in EMPTY_VALUES or str(value).upper().endswith("NONE")
+
+
+def battery_layout(values: dict[str, object]) -> dict:
+    """Arrange raw register values into units (towers) and packs, with notes in French.
+
+    A unit is "configured" when the inverter has a product model and a number for
+    it; a pack when its number is not 0 (0 means "no equipment" in Huawei's doc).
+    """
+    units = []
+    total_packs = 0
+    for unit in BATTERY_UNITS:
+        fields = {f: values.get(battery_register(unit, f)) for f in BATTERY_UNIT_FIELDS}
+        packs = []
+        for pack in BATTERY_PACKS:
+            pfields = {f: values.get(battery_register(unit, f, pack)) for f in BATTERY_PACK_FIELDS}
+            configured = not _is_empty(pfields["no"]) or not _is_empty(pfields["serial_number"])
+            packs.append({"pack": pack, "configured": configured, **pfields})
+        configured = not _is_empty(fields["product_model"]) and not _is_empty(fields["no"])
+        count = sum(p["configured"] for p in packs)
+        total_packs += count
+        units.append({"unit": unit, "configured": configured, "pack_count": count, **fields, "packs": packs})
+
+    notes = []
+    first, second = units
+    if not first["configured"]:
+        notes.append("Aucune batterie déclarée sur l'emplacement 1.")
+    elif first["pack_count"] >= 3:
+        notes.append(
+            "Batterie 1 complète (3 modules sur un module de puissance) : "
+            "pour plus de capacité, il faut une 2e batterie (emplacement 2)."
+        )
+    else:
+        notes.append(
+            f"Batterie 1 : {first['pack_count']} module(s) sur 3 possibles. "
+            "Un module de batterie peut encore être ajouté sur cette tour."
+        )
+    if first["configured"] and not second["configured"]:
+        notes.append("Emplacement 2 libre : une 2e batterie LUNA2000 peut y être déclarée.")
+    return {"units": units, "total_packs": total_packs, "notes": notes}
+
+
+# Expert writes: the only registers the console may write outside huawei_solar,
+# with their address and allowed range (Huawei "Modbus Interface Definitions").
+EXPERT_REGISTERS: dict[str, tuple[int, int, int, str]] = {
+    "storage_unit_1_product_model": (47000, 0, 2, "Batterie 1 : modèle (2 = LUNA2000)"),
+    "storage_unit_2_product_model": (47089, 0, 2, "Batterie 2 : modèle (2 = LUNA2000)"),
+    "storage_unit_1_no": (47107, 0, 65534, "Batterie 1 : numéro"),
+    "storage_unit_2_no": (47108, 0, 65534, "Batterie 2 : numéro"),
+    "storage_unit_1_pack_1_no": (47750, 0, 65534, "Batterie 1, module 1 : numéro"),
+    "storage_unit_1_pack_2_no": (47751, 0, 65534, "Batterie 1, module 2 : numéro"),
+    "storage_unit_1_pack_3_no": (47752, 0, 65534, "Batterie 1, module 3 : numéro"),
+    "storage_unit_2_pack_1_no": (47753, 0, 65534, "Batterie 2, module 1 : numéro"),
+    "storage_unit_2_pack_2_no": (47754, 0, 65534, "Batterie 2, module 2 : numéro"),
+    "storage_unit_2_pack_3_no": (47755, 0, 65534, "Batterie 2, module 3 : numéro"),
+}
+EXPERT_CONFIRMATION = "J'AI COMPRIS"
+
+
+def _unit_of(name: str) -> int:
+    return int(name.split("_")[2])
+
+
+def check_expert_write(name: str, value: int, current: dict[str, object]) -> str | None:
+    """Guard rails for an expert battery write. Returns a French refusal, or None.
+
+    Only EMPTY slots may be filled: the console never changes or removes a battery
+    that is already declared (that stays a job for the SUN2000 app or an installer).
+    Order is enforced: model of the unit, then its number, then its packs.
+    """
+    if name not in EXPERT_REGISTERS:
+        return "Registre non autorisé : seuls les registres de déclaration de batterie sont modifiables."
+    _, minimum, maximum, label = EXPERT_REGISTERS[name]
+    if not isinstance(value, int) or not minimum <= value <= maximum:
+        return f"{label} : valeur hors plage ({minimum} à {maximum})."
+    if value == 0:
+        return "Retirer une batterie n'est pas proposé ici : utilise l'app SUN2000."
+    if name not in current:
+        return "Valeur actuelle illisible : relis la batterie avant d'écrire."
+    if not _is_empty(current[name]):
+        return f"{label} est déjà renseigné ({current[name]}) : la console ne modifie pas une batterie en place."
+    unit = _unit_of(name)
+    model = current.get(f"storage_unit_{unit}_product_model")
+    if name.endswith("_product_model"):
+        if value != 2:
+            return "Seules les batteries Huawei LUNA2000 (valeur 2) sont prises en charge."
+        return None
+    if _is_empty(model):
+        return f"Déclare d'abord le modèle de la batterie {unit}."
+    if "_pack_" in name and _is_empty(current.get(f"storage_unit_{unit}_no")):
+        return f"Déclare d'abord le numéro de la batterie {unit}."
+    return None
+
+
+def check_time_zone(minutes: int) -> str | None:
+    """Time zone offset in minutes, as the inverter stores it (UTC+1 = 60)."""
+    if not -720 <= minutes <= 840:
+        return "Le décalage doit être entre -720 et 840 minutes (UTC-12 à UTC+14)."
+    if minutes % 15:
+        return "Le décalage doit être un multiple de 15 minutes."
+    return None
+
+
+def drift_status(seconds: float | None) -> str:
+    """ok / warn / bad / unknown for the inverter clock compared with Home Assistant."""
+    if seconds is None:
+        return "unknown"
+    seconds = abs(seconds)
+    if seconds < 60:
+        return "ok"
+    if seconds < 600:
+        return "warn"
+    return "bad"

@@ -193,3 +193,70 @@ async def test_export_import_roundtrip(hass: HomeAssistant) -> None:
     assert again["skipped"] == 1
     bad = {**exported, "backups": [{"id": "x"}]}
     assert (await other.async_import_backups(bad))["errors"]
+
+
+class _FakeResult:
+    def __init__(self, value):
+        self.value = value
+
+
+class _FakeClient:
+    def __init__(self, device):
+        self.device = device
+
+    async def _write_registers(self, register, values):
+        name = next(k for k, v in __import__("huawei_solar.registers", fromlist=["REGISTERS"]).REGISTERS.items() if v.register == register.register)
+        self.device.values[name] = self.device.reject.get(name, values[0])
+        return True
+
+
+class _FakeDevice:
+    """Stands in for huawei-solar's SUN2000Device."""
+
+    def __init__(self, values):
+        import asyncio
+
+        self.values = values
+        self.reject = {}
+        self.update_lock = asyncio.Lock()
+        self.client = _FakeClient(self)
+
+    async def get(self, name):
+        if name not in self.values:
+            raise RuntimeError("unsupported")
+        return _FakeResult(self.values[name])
+
+    async def ensure_logged_in(self):
+        return True
+
+
+async def test_expert_write_guarded_and_verified(hass: HomeAssistant) -> None:
+    import pytest
+    from homeassistant.exceptions import ServiceValidationError
+
+    from custom_components.huawei_solar_console import device_access
+
+    console = Console(hass, "console1", _setup_registry(hass), None, expert_mode=False)
+    await console.async_load()
+    values = {"storage_unit_1_product_model": 2, "storage_unit_1_no": 1, "storage_unit_2_product_model": 0,
+              "storage_unit_2_no": 0, "storage_unit_2_pack_1_no": 0}
+    device = _FakeDevice(values)
+    with patch.object(device_access, "inverter_device", return_value=device), \
+            patch.object(console_mod, "EXPERT_READBACK_SECONDS", 0):
+        with pytest.raises(ServiceValidationError, match="Mode expert"):
+            await console.async_expert_battery_write("storage_unit_2_product_model", 2, "J'AI COMPRIS")
+        console.expert_mode = True
+        with pytest.raises(ServiceValidationError, match="Confirmation"):
+            await console.async_expert_battery_write("storage_unit_2_product_model", 2, "oui")
+        with pytest.raises(ServiceValidationError, match="déjà renseigné"):
+            await console.async_expert_battery_write("storage_unit_1_no", 4, "j'ai compris")
+        result = await console.async_expert_battery_write("storage_unit_2_product_model", 2, "j'ai compris")
+        assert result["ok"] and values["storage_unit_2_product_model"] == 2
+        # A write the inverter does not keep is undone automatically.
+        device.reject["storage_unit_2_no"] = 7
+        result = await console.async_expert_battery_write("storage_unit_2_no", 3, "J'AI COMPRIS")
+        assert not result["ok"] and result["undone"]
+        layout = await console.async_battery_details()
+        assert layout["units"][0]["configured"]
+    # Backups were taken before each write.
+    assert len(console.backups) == 2

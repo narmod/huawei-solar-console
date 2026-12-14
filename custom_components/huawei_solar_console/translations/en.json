@@ -22,7 +22,8 @@
         "data": {
           "pause_entity": "Automatic control switch (optional)",
           "notify_targets": "Send notifications to (phones…)",
-          "notify_external_changes": "Warn when a setting changes outside Home Assistant (FusionSolar, SUN2000 app)"
+          "notify_external_changes": "Warn when a setting changes outside Home Assistant (FusionSolar, SUN2000 app)",
+          "expert_mode": "Expert mode: declare a new battery from Home Assistant (experimental)"
         },
         "description": "Switch paused during a restore, and notify services for alarms, offline optimizers and changes made outside Home Assistant."
       }
@@ -228,6 +229,42 @@
         "config_entry_id": {
           "name": "Console",
           "description": "Only needed with several inverters."
+        }
+      }
+    },
+    "set_time_zone": {
+      "name": "Set inverter time zone",
+      "description": "Writes the inverter time zone offset (minutes from UTC, without daylight saving time).",
+      "fields": {
+        "config_entry_id": {
+          "name": "Console",
+          "description": "Only needed with several inverters."
+        },
+        "minutes": {
+          "name": "Offset",
+          "description": "In minutes, a multiple of 15 (France: 60)."
+        }
+      }
+    },
+    "expert_battery_write": {
+      "name": "Declare a battery (expert mode)",
+      "description": "Fills an empty battery or pack slot. Expert mode required, backup first, read-back and automatic undo if the read-back differs.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Console",
+          "description": "Only needed with several inverters."
+        },
+        "register": {
+          "name": "Register",
+          "description": "Slot to declare."
+        },
+        "value": {
+          "name": "Value",
+          "description": "Model (2 = LUNA2000) or number."
+        },
+        "confirmation": {
+          "name": "Confirmation",
+          "description": "Type J'AI COMPRIS."
         }
       }
     }

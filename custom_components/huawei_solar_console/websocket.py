@@ -36,6 +36,51 @@ JOURNAL_SHOWN = 150
 
 def async_register(hass: HomeAssistant) -> None:
     websocket_api.async_register_command(hass, ws_info)
+    websocket_api.async_register_command(hass, ws_battery)
+    websocket_api.async_register_command(hass, ws_alarm_history)
+    websocket_api.async_register_command(hass, ws_clock)
+
+
+async def _run(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any], method: str, *args: Any) -> None:
+    """Call a console read through huawei_solar's connection and answer the panel."""
+    from . import get_console  # noqa: PLC0415 - avoid import cycle
+
+    try:
+        console = get_console(hass, msg.get("entry_id"))
+        connection.send_result(msg["id"], await getattr(console, method)(*args))
+    except HomeAssistantError as err:
+        connection.send_error(msg["id"], "read_failed", str(err))
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command(
+    {vol.Required("type"): "huawei_solar_console/battery", vol.Optional("entry_id"): str}
+)
+@websocket_api.async_response
+async def ws_battery(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]) -> None:
+    await _run(hass, connection, msg, "async_battery_details")
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): "huawei_solar_console/alarm_history",
+        vol.Optional("entry_id"): str,
+        vol.Optional("days", default=30): vol.All(int, vol.Range(min=1, max=365)),
+    }
+)
+@websocket_api.async_response
+async def ws_alarm_history(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]) -> None:
+    await _run(hass, connection, msg, "async_alarm_history", msg["days"])
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command(
+    {vol.Required("type"): "huawei_solar_console/clock", vol.Optional("entry_id"): str}
+)
+@websocket_api.async_response
+async def ws_clock(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]) -> None:
+    await _run(hass, connection, msg, "async_clock")
 
 
 def _device(hass: HomeAssistant, device_id: str | None) -> dict[str, Any] | None:
@@ -73,6 +118,7 @@ def ws_info(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg
             "pause_entity": console.pause_entity,
             "notify_targets": console.notify_targets,
             "notify_external": console.notify_external,
+            "expert_mode": console.expert_mode,
             "journal": list(reversed(console.journal[-JOURNAL_SHOWN:])),
             "inverter": _device(hass, resolved.inverter_device_id),
             "battery": _device(hass, resolved.battery_device_id),

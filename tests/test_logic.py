@@ -142,3 +142,58 @@ def test_optimizers_missing_only_in_daylight():
     assert logic.optimizers_missing("0", 15, "50", 300) == 0  # night
     assert logic.optimizers_missing("unavailable", 15, "2000", 300) == 0
     assert logic.optimizers_missing("15", 15, "2000", 300) == 0
+
+
+# --------------------------------------------------------------------------- v0.3
+
+
+def _battery_values(packs_unit1=3):
+    values = {"storage_unit_1_product_model": "HUAWEI_LUNA2000", "storage_unit_1_no": 1,
+              "storage_unit_2_product_model": "NONE", "storage_unit_2_no": 0}
+    for p in (1, 2, 3):
+        values[f"storage_unit_1_pack_{p}_no"] = 1 if p <= packs_unit1 else 0
+        values[f"storage_unit_2_pack_{p}_no"] = 0
+    return values
+
+
+def test_battery_layout_full_tower():
+    layout = logic.battery_layout(_battery_values(3))
+    assert layout["total_packs"] == 3
+    assert layout["units"][0]["configured"] and not layout["units"][1]["configured"]
+    assert any("complète" in n for n in layout["notes"])
+    assert any("Emplacement 2 libre" in n for n in layout["notes"])
+
+
+def test_battery_layout_room_for_pack():
+    layout = logic.battery_layout(_battery_values(2))
+    assert any("encore être ajouté" in n for n in layout["notes"])
+
+
+def test_expert_write_only_fills_empty_slots_in_order():
+    current = _battery_values(3)
+    # Never touch a battery in place, never remove.
+    assert "déjà renseigné" in logic.check_expert_write("storage_unit_1_no", 5, current)
+    assert "Retirer" in logic.check_expert_write("storage_unit_2_no", 0, current)
+    # Unknown register refused.
+    assert "non autorisé" in logic.check_expert_write("storage_working_mode_settings", 2, current)
+    # Order: model, then number, then packs.
+    assert "modèle" in logic.check_expert_write("storage_unit_2_no", 3, current)
+    assert "LUNA2000" in logic.check_expert_write("storage_unit_2_product_model", 1, current)
+    assert logic.check_expert_write("storage_unit_2_product_model", 2, current) is None
+    current["storage_unit_2_product_model"] = "HUAWEI_LUNA2000"
+    assert "numéro" in logic.check_expert_write("storage_unit_2_pack_1_no", 3, current)
+    assert logic.check_expert_write("storage_unit_2_no", 3, current) is None
+    current["storage_unit_2_no"] = 3
+    assert logic.check_expert_write("storage_unit_2_pack_1_no", 3, current) is None
+    assert "hors plage" in logic.check_expert_write("storage_unit_2_pack_1_no", 70000, current)
+    assert "illisible" in logic.check_expert_write("storage_unit_2_pack_2_no", 3, {})
+
+
+def test_time_zone_and_drift():
+    assert logic.check_time_zone(60) is None
+    assert logic.check_time_zone(61)
+    assert logic.check_time_zone(900)
+    assert logic.drift_status(10) == "ok"
+    assert logic.drift_status(-120) == "warn"
+    assert logic.drift_status(3600) == "bad"
+    assert logic.drift_status(None) == "unknown"

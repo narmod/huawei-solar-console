@@ -21,6 +21,9 @@ from .const import (
     ATTR_ACTION,
     ATTR_BACKUP_ID,
     ATTR_CONFIG_ENTRY_ID,
+    ATTR_CONFIRMATION,
+    ATTR_MINUTES,
+    ATTR_REGISTER,
     ATTR_DATA,
     ATTR_DRY_RUN,
     ATTR_DURATION,
@@ -31,6 +34,7 @@ from .const import (
     ATTR_POWER,
     ATTR_TARGET_SOC,
     ATTR_VALUE,
+    CONF_EXPERT_MODE,
     CONF_HUAWEI_ENTRY_ID,
     CONF_NOTIFY_EXTERNAL,
     CONF_NOTIFY_TARGETS,
@@ -43,6 +47,7 @@ from .const import (
     PANEL_URL_PATH,
     SERVICE_BACKUP,
     SERVICE_DELETE_BACKUP,
+    SERVICE_EXPERT_WRITE,
     SERVICE_EXPORT_BACKUPS,
     SERVICE_FORCE_BATTERY,
     SERVICE_IMPORT_BACKUPS,
@@ -51,12 +56,13 @@ from .const import (
     SERVICE_SEARCH_OPTIMIZERS,
     SERVICE_SET_FEED_IN_LIMIT,
     SERVICE_SET_SETTING,
+    SERVICE_SET_TIME_ZONE,
     SERVICE_SET_TOU_PERIODS,
     SERVICE_STOP_FORCE_BATTERY,
     SERVICE_TEST_NOTIFICATION,
     VERSION,
 )
-from .logic import FEED_IN_MODES, FORCE_ACTIONS, SETTINGS_BY_KEY
+from .logic import EXPERT_REGISTERS, FEED_IN_MODES, FORCE_ACTIONS, SETTINGS_BY_KEY
 
 PLATFORMS = [Platform.SENSOR]
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
@@ -125,6 +131,14 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
 
     async def import_backups(call: ServiceCall) -> ServiceResponse:
         return await _console(call).async_import_backups(call.data[ATTR_DATA])
+
+    async def set_time_zone(call: ServiceCall) -> ServiceResponse:
+        return await _console(call).async_set_time_zone(call.data[ATTR_MINUTES], call.context)
+
+    async def expert_battery_write(call: ServiceCall) -> ServiceResponse:
+        return await _console(call).async_expert_battery_write(
+            call.data[ATTR_REGISTER], call.data[ATTR_VALUE], call.data[ATTR_CONFIRMATION], call.context
+        )
 
     async def test_notification(call: ServiceCall) -> ServiceResponse:
         console = _console(call)
@@ -208,6 +222,23 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
         DOMAIN, SERVICE_TEST_NOTIFICATION, test_notification,
         schema=vol.Schema(_ENTRY), supports_response=SupportsResponse.OPTIONAL,
     )
+    hass.services.async_register(
+        DOMAIN, SERVICE_SET_TIME_ZONE, set_time_zone,
+        schema=vol.Schema({**_ENTRY, vol.Required(ATTR_MINUTES): vol.Coerce(int)}),
+        supports_response=SupportsResponse.OPTIONAL,
+    )
+    hass.services.async_register(
+        DOMAIN, SERVICE_EXPERT_WRITE, expert_battery_write,
+        schema=vol.Schema(
+            {
+                **_ENTRY,
+                vol.Required(ATTR_REGISTER): vol.In(list(EXPERT_REGISTERS)),
+                vol.Required(ATTR_VALUE): vol.Coerce(int),
+                vol.Required(ATTR_CONFIRMATION): cv.string,
+            }
+        ),
+        supports_response=SupportsResponse.OPTIONAL,
+    )
     return True
 
 
@@ -239,6 +270,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConsoleConfigEntry) -> b
         entry.options.get(CONF_PAUSE_ENTITY, entry.data.get(CONF_PAUSE_ENTITY)),
         entry.options.get(CONF_NOTIFY_TARGETS, []),
         entry.options.get(CONF_NOTIFY_EXTERNAL, False),
+        entry.options.get(CONF_EXPERT_MODE, False),
     )
     await console.async_load()
     entry.runtime_data = console
