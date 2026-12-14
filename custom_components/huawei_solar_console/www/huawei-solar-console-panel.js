@@ -16,7 +16,7 @@ const TABS = [
   ["alarms", "Alarmes"],
   ["backups", "Sauvegardes"],
   ["journal", "Journal"],
-  ["reset", "Compte installateur"],
+  ["reset", "Mot de passe onduleur"],
 ];
 
 const MODE_LABELS = {
@@ -38,76 +38,64 @@ const FEED_IN_LABELS = {
   percent: "Limitée à un pourcentage de la puissance nominale (%)",
 };
 
-// Generic procedure to take back an inverter whose installer is gone.
-// Static text (no personal data): it was given by Huawei support in a ticket and
-// is written so that anyone can follow it. Items may contain simple HTML.
+// Official Huawei procedure to reset the inverter login password (SUN2000 user
+// manual "Resetting the Password" and the technical note "SUN2000 Inverter Reset
+// WLAN Password"). Generic text, no personal data. Items may contain simple HTML.
+// The key point: nothing is erased in FusionSolar, the plant and its history stay.
 const RESET_STEPS = [
   {
-    title: "Avant tout : sauvegarder",
+    title: "Avant de commencer",
     items: [
-      "Fais une <b>sauvegarde complète de Home Assistant</b> (Paramètres › Système › Sauvegardes).",
-      "Onglet <b>Sauvegardes</b> : « Sauvegarder maintenant », puis <b>Exporter (fichier)</b> et garde le fichier sur ton ordinateur.",
-      "Onglet <b>Optimiseurs</b> : note le nombre d'optimiseurs et fais une capture d'écran de leurs numéros de série.",
-      "Prends en photo les étiquettes de l'onduleur, de la batterie et du dongle (numéros de série, modèle).",
-      "Dans FusionSolar, exporte ce que tu veux garder (rapports de production) : l'historique de la centrale peut être perdu. Home Assistant garde le sien.",
+      "Cette procédure officielle Huawei remet à zéro le <b>mot de passe de connexion à l'onduleur</b> (app SUN2000 / FusionSolar en local). Elle <b>n'efface pas</b> la centrale FusionSolar ni son historique, ni les réglages de l'onduleur.",
+      "Note le <b>nom du WiFi (SSID) et le mot de passe (PSW)</b> imprimés sur l'étiquette sur le côté de l'onduleur : il faudra s'y connecter.",
+      "Installe l'app <b>SUN2000</b> (ou FusionSolar) sur ton téléphone et garde-le à portée du WiFi de l'onduleur.",
+      "Par précaution : onglet <b>Sauvegardes</b> › Sauvegarder maintenant, puis Exporter (fichier).",
+      "Choisis un moment de <b>plein jour</b> : l'onduleur doit être alimenté par les panneaux (DC) et le réseau (AC) en même temps.",
+      "Vérifie que les voyants sont <b>vert fixe ou vert clignotant lent depuis plus de 3 minutes</b> avant de commencer.",
     ],
   },
   {
-    title: "Ouvrir un ticket au support Huawei",
+    title: "Étape 1 : la série coupure / remise sous tension (en moins de 3 minutes)",
     items: [
-      "Contacte le support Huawei FusionSolar de ton pays (site Huawei FusionSolar ou menu Service de l'app) et explique que l'installateur n'existe plus.",
-      "Donne le numéro de série de l'onduleur et une preuve que l'installation t'appartient (facture, contrat).",
-      "Demande-leur aussi : peut-on transférer la centrale à un nouvel installateur sans perdre l'historique ? L'accès installateur sera-t-il possible après la réinitialisation du dongle ?",
-      "Garde le numéro de ticket : la suite doit suivre <b>leurs</b> instructions.",
+      "<b>a.</b> Coupe le disjoncteur <b>AC</b> de l'onduleur, mets l'interrupteur <b>DC</b> (sous l'onduleur) sur OFF et, s'il y a une batterie, coupe l'<b>interrupteur de la batterie</b>. Attends que <b>tous les voyants soient éteints</b>.",
+      "<b>b.</b> Remets l'<b>AC</b> et le <b>DC</b> sur ON (la batterie reste coupée). Le voyant doit <b>clignoter en vert lentement</b>.",
+      "<b>c.</b> Recoupe l'<b>AC</b> et le <b>DC</b>. Attends que tous les voyants soient éteints.",
+      "<b>d.</b> Remets l'<b>AC</b> et le <b>DC</b> sur ON.",
+      "Les étapes a à d doivent tenir en <b>3 minutes</b> : prépare-toi avant de commencer.",
     ],
   },
   {
-    title: "Dissocier les appareils dans FusionSolar",
+    title: "Étape 2 : changer le mot de passe (dans les 10 minutes)",
     items: [
-      "Dans l'app FusionSolar, connecté avec <b>ton compte propriétaire</b>, ouvre la centrale puis les appareils.",
-      "Choisis <b>« Dissocier »</b>. N'utilise <b>pas « Supprimer »</b>.",
+      "Attends que le voyant soit <b>vert fixe ou clignotant lent</b>.",
+      "Connecte le téléphone au <b>WiFi de l'onduleur</b> avec le SSID et le mot de passe de l'étiquette.",
+      "Ouvre l'app SUN2000, connexion locale : l'écran de connexion propose de <b>définir un nouveau mot de passe</b>. Choisis-le et <b>note-le en lieu sûr</b>.",
+      "Si rien n'est fait dans les <b>10 minutes</b>, l'onduleur garde tout tel quel : il suffit de recommencer l'étape 1.",
     ],
   },
   {
-    title: "Réinitialiser le dongle (SDongle)",
+    title: "Étape 3 : tout remettre en route",
     items: [
-      "Procédure donnée par le support Huawei : onduleur <b>sous tension</b>, débranche puis rebranche le dongle <b>3 fois de suite</b>, en attendant 1 à 2 minutes entre chaque fois, puis une <b>4e fois</b>.",
-      "Les voyants du dongle indiquent la réinitialisation. Si ton ticket donne une autre manipulation pour ton modèle, suis celle du ticket.",
-      "Pendant ce temps, Home Assistant peut perdre l'onduleur quelques minutes : c'est normal.",
-    ],
-  },
-  {
-    title: "Refaire la mise en service en installateur",
-    items: [
-      "Avec l'app <b>SUN2000</b> (ou FusionSolar, mode installateur), connecte-toi au WiFi de l'onduleur (réseau « SUN2000-numéro de série »).",
-      "Connecte-toi en <b>installateur</b>. Si le mot de passe installateur n'a jamais été changé, le mot de passe initial figure dans la documentation Huawei de l'onduleur (guide rapide). Sinon, passe à l'étape « Dernier recours ».",
-      "Choisis un nouveau mot de passe installateur et <b>note-le en lieu sûr</b>.",
-      "Vérifie les appareils : batterie, compteur, et <b>recherche des optimiseurs</b> puis leur implantation. Compare avec le nombre noté à l'étape 1.",
-      "Ne change pas le code réseau (grid code) ni les protections électriques : c'est l'affaire d'un électricien.",
-      "Ferme l'app à la fin : l'onduleur n'accepte qu'une seule connexion, celle de Home Assistant.",
-    ],
-  },
-  {
-    title: "Créer la nouvelle centrale",
-    items: [
-      "Crée une nouvelle centrale dans FusionSolar (compte installateur à ton nom, ou celui d'un nouvel installateur) et rattache ton compte propriétaire.",
-      "L'historique de l'ancienne centrale n'y sera en général pas repris : Home Assistant garde le tien.",
-    ],
-  },
-  {
-    title: "Dernier recours : réinitialiser le mot de passe de l'onduleur",
-    items: [
-      "Seulement si l'accès installateur reste impossible, et uniquement avec le support Huawei.",
-      "Il faut en général un <b>électricien qualifié</b> sur place. <b>N'ouvre jamais l'onduleur</b> toi-même.",
+      "Rallume l'<b>interrupteur de la batterie</b>, puis vérifie dans l'app que la batterie, le compteur et les optimiseurs sont bien vus.",
+      "Vérifie dans l'app que la connexion à ta box (WiFi ou dongle) et à FusionSolar est toujours en place.",
+      "<b>Ferme l'app</b> à la fin : l'onduleur n'accepte qu'une seule connexion, celle de Home Assistant.",
     ],
   },
   {
     title: "Après : vérifier dans Home Assistant",
     items: [
-      "L'intégration Huawei Solar se reconnecte toute seule (sinon, recharge-la). Si tu as changé le mot de passe installateur, mets-le à jour dans la configuration de Huawei Solar (reconfigurer) pour garder l'écriture.",
-      "Onglet <b>Optimiseurs</b> : le nombre doit être celui noté à l'étape 1, avec le soleil.",
-      "Onglet <b>Sauvegardes</b> : restaure la dernière sauvegarde. La console montre d'abord ce qui va changer, puis relit l'onduleur.",
+      "Si Home Assistant se connecte à l'onduleur avec un mot de passe (accès installateur dans Huawei Solar), mets le nouveau dans Paramètres › Appareils et services › Huawei Solar › Reconfigurer, sinon l'écriture des réglages ne marchera plus.",
+      "Onglet <b>Optimiseurs</b> : le nombre doit être le même qu'avant, avec le soleil.",
+      "Onglet <b>Sauvegardes</b> : la colonne « Écarts » doit être à 0. Sinon, restaure la dernière sauvegarde (la console montre d'abord ce qui va changer).",
       "Onglet <b>Journal</b> : vérifie que rien n'a été changé sans toi.",
+    ],
+  },
+  {
+    title: "Si ça ne marche pas",
+    items: [
+      "Refais l'étape 1 calmement : le plus souvent, les 3 minutes ont été dépassées ou les voyants n'étaient pas tous éteints.",
+      "Sinon, contacte le support Huawei FusionSolar avec le numéro de série de l'onduleur. Une remise en service complète (dissociation dans FusionSolar, réinitialisation du dongle, nouvelle centrale) existe, mais elle <b>fait perdre l'historique FusionSolar</b> : ne la fais que sur leur conseil.",
+      "Ne jamais ouvrir l'onduleur : toute intervention interne est pour un électricien habilité.",
     ],
   },
 ];
@@ -477,11 +465,11 @@ class HuaweiSolarConsolePanel extends HTMLElement {
   _reset() {
     const steps = RESET_STEPS;
     const done = JSON.parse(localStorage.getItem("hsc-reset-steps") || "{}");
-    return `<div class="card"><h2>Reprendre la main sur l'onduleur (compte installateur)</h2>
-      <p>Pour qui ? Ton installateur a disparu ou ne répond plus, et personne ne connaît le mot de passe installateur de l'onduleur ni le compte FusionSolar de l'installateur.
-      Cette procédure, donnée par le support Huawei, permet de refaire la mise en service à ton nom.</p>
-      <p class="warn">⚠️ Lis tout avant de commencer. Les instructions de ton ticket Huawei passent avant ce guide : les étapes peuvent varier selon le modèle d'onduleur et de dongle.
-      Rien dans cet onglet n'écrit dans l'onduleur.</p></div>
+    return `<div class="card"><h2>Réinitialiser le mot de passe de l'onduleur</h2>
+      <p>Pour qui ? Personne ne connaît plus le mot de passe de connexion à l'onduleur (installateur disparu, mot de passe perdu).
+      Procédure officielle Huawei (manuel de l'onduleur, chapitre « Resetting the Password ») : elle garde la centrale FusionSolar et tout son historique.</p>
+      <p class="warn">⚠️ Lis tout avant de commencer : l'étape 1 doit tenir en 3 minutes, puis tu as 10 minutes pour changer le mot de passe.
+      Les manipulations électriques (AC, DC, batterie) se font sur les interrupteurs prévus, jamais en ouvrant un appareil. Rien dans cet onglet n'écrit dans l'onduleur.</p></div>
       ${steps.map((st, i) => `<div class="card step"><h2><label><input type="checkbox" class="reset-step" data-i="${i}" ${done[i] ? "checked" : ""}> ${i + 1}. ${esc(st.title)}</label></h2>
         <ul>${st.items.map((it) => `<li>${it}</li>`).join("")}</ul></div>`).join("")}
       <p class="muted">Les cases cochées sont gardées dans ce navigateur, pour reprendre plus tard. <button id="reset-clear" class="delete">Tout décocher</button></p>`;
