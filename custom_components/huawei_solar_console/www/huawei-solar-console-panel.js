@@ -143,6 +143,14 @@ class HuaweiSolarConsolePanel extends HTMLElement {
     this._panel = panel;
   }
 
+  // Home Assistant tells the panel when the screen is narrow (phone): the
+  // sidebar is then hidden and the menu button is the only way back to it.
+  set narrow(narrow) {
+    this._narrow = narrow;
+    const button = this.shadowRoot.querySelector("ha-menu-button");
+    if (button) button.narrow = narrow;
+  }
+
   set hass(hass) {
     const first = !this._hass;
     this._hass = hass;
@@ -683,7 +691,8 @@ class HuaweiSolarConsolePanel extends HTMLElement {
     this.shadowRoot.innerHTML = `
       <style>
         :host { display:block; padding:16px; color:var(--primary-text-color); background:var(--primary-background-color); min-height:100vh; box-sizing:border-box; font-family:var(--paper-font-body1_-_font-family, Roboto, sans-serif); }
-        h1 { font-size:22px; margin:0 0 12px; }
+        .toolbar { display:flex; align-items:center; gap:4px; margin:-8px 0 12px -8px; }
+        h1 { font-size:22px; margin:0; }
         nav { display:flex; flex-wrap:wrap; gap:6px; margin-bottom:12px; }
         nav button { border:1px solid var(--divider-color); background:var(--card-background-color); color:inherit; border-radius:16px; padding:6px 12px; cursor:pointer; }
         nav button.on { background:var(--primary-color); color:var(--text-primary-color, #fff); border-color:var(--primary-color); }
@@ -710,10 +719,17 @@ class HuaweiSolarConsolePanel extends HTMLElement {
         .muted { color:var(--secondary-text-color); font-size:13px; }
         .busy { position:fixed; top:12px; right:16px; background:var(--primary-color); color:#fff; padding:6px 12px; border-radius:16px; }
       </style>
-      <h1>☀️ ${esc(t("Onduleur Huawei"))}</h1>
+      <div class="toolbar"><ha-menu-button></ha-menu-button><h1>☀️ ${esc(t("Onduleur Huawei"))}</h1></div>
       <nav>${TABS.map(([k, l]) => `<button data-tab="${k}" class="${k === this._tab ? "on" : ""}">${esc(t(l))}</button>`).join("")}</nav>
       ${this._busy ? `<div class="busy">${esc(t("Écriture en cours…"))}</div>` : ""}
       ${body}`;
+    // Standard Home Assistant menu button (three bars): opens the sidebar, so
+    // the user can always leave the panel, on a phone too.
+    const menu = this.shadowRoot.querySelector("ha-menu-button");
+    if (menu) {
+      menu.hass = this._hass;
+      menu.narrow = this._narrow;
+    }
     this._bind();
   }
 }
