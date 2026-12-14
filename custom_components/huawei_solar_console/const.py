@@ -4,7 +4,7 @@ from __future__ import annotations
 
 DOMAIN = "huawei_solar_console"
 HUAWEI_DOMAIN = "huawei_solar"
-VERSION = "0.4.3"
+VERSION = "0.4.4"
 
 CONF_HUAWEI_ENTRY_ID = "huawei_entry_id"
 CONF_PAUSE_ENTITY = "pause_entity"
