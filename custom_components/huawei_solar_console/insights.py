@@ -385,6 +385,20 @@ class Insights:
                 tr(self.lang, "Pas assez d'historique dans le tableau Énergie pour simuler (il faut quelques jours).")
             )
         current = self.console.current_settings()
+        notes: list[str] = []
+        # A maximum discharge of 0 W is usually temporary: an automation that
+        # blocks the battery during off-peak hours (the simulator already does
+        # that while it charges from the grid). Simulating 0 W all day would
+        # make the battery useless, so the inverter's maximum is used instead.
+        if "max_discharging_power" not in proposal and str(current.get("max_discharging_power")) in ("0", "0.0"):
+            entity_id = self.console.resolved().settings.get("max_discharging_power")
+            state = self.hass.states.get(entity_id) if entity_id else None
+            maximum = state.attributes.get("max") if state else None
+            if maximum:
+                current = {**current, "max_discharging_power": str(maximum)}
+                notes.append(
+                    tr(self.lang, "Décharge max à 0 W en ce moment (sans doute une automatisation pendant les heures creuses) : simulée à {max} W.", max=maximum)
+                )
         capacity = await self._capacity_kwh()
         mode = str({**current, **proposal}.get("working_mode", ""))
         # Grid charging hours: TOU "+" periods in TOU mode, else the off-peak
@@ -422,9 +436,15 @@ class Insights:
             "proposal_values": proposal,
             "current_values": {k: current.get(k) for k in SIM_KEYS},
             "grid_charge_hours": [round(v, 2) for v in grid_hours],
-            "note": None
-            if (mode.startswith("time_of_use") or hc)
-            else tr(self.lang, "Heures creuses non renseignées dans les options : la charge depuis le réseau n'est pas simulée."),
+            "note": " ".join(
+                notes
+                + (
+                    []
+                    if (mode.startswith("time_of_use") or hc)
+                    else [tr(self.lang, "Heures creuses non renseignées dans les options : la charge depuis le réseau n'est pas simulée.")]
+                )
+            )
+            or None,
         }
 
     async def _capacity_kwh(self) -> float:

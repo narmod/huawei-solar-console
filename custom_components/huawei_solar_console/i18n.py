@@ -199,4 +199,6 @@ EN: dict[str, str] = {
     "Tableau Énergie de HA avec réseau et solaire (bilan, simulateur)": "HA Energy dashboard with grid and solar (report, simulator)",
     "Heures creuses dans les options (facultatif)": "Off-peak hours in the options (optional)",
     "Premier relevé de santé batterie": "First battery health record",
+    "Décharge max à 0 W en ce moment (sans doute une automatisation pendant les heures creuses) : simulée à {max} W.":
+        "Maximum discharge is 0 W right now (probably an automation during off-peak hours): simulated at {max} W.",
 }
