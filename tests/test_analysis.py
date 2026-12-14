@@ -182,3 +182,26 @@ def test_capabilities():
     caps = analysis.capabilities(model="SUN2000-6KTL-L1", has_battery=True, optimizers=15, has_power_meter=False, settings_found=13)
     assert caps["phases"] == 1 and caps["write_access"] and caps["optimizers"] == 15
     assert analysis.capabilities(model="SUN2000-10KTL-M1", has_battery=False, optimizers=0, has_power_meter=True, settings_found=0)["phases"] == 3
+
+
+def test_diagnosis_peers_move_together_with_the_season():
+    """Real case (14/12/2026): six panels of one orientation lost ~15 % together
+    against the others as the sun got lower. Not a fault. One panel losing alone is."""
+    reference = {f"S{i}": 3.0 for i in range(6)} | {f"E{i}": 2.0 for i in range(6)} | {"N1": 1.25, "N2": 1.4}
+    recent = {f"S{i}": 3.2 for i in range(6)} | {f"E{i}": 2.55 for i in range(6)} | {"N1": 1.74, "N2": 1.9}
+    result = analysis.optimizer_diagnosis(recent, reference)
+    assert result["counts"]["warn"] == 0 and result["counts"]["bad"] == 0
+    recent["S0"] = 2.0  # one south panel loses a third on its own
+    status = {r["serial"]: r["status"] for r in analysis.optimizer_diagnosis(recent, reference)["optimizers"]}
+    assert status["S0"] == "bad"
+    assert all(v == "ok" for k, v in status.items() if k != "S0")
+
+
+def test_no_discharge_while_charging_from_grid():
+    periods, _ = analysis.parse_hc_periods("01:00-05:00")
+    hours = [analysis.hc_fraction(h, periods) for h in range(24)]
+    settings = analysis.SimSettings(capacity_kwh=15, discharge_cutoff_soc=20, charge_from_grid=True,
+                                    grid_charge_cutoff_soc=95, grid_charge_kw=3, grid_charge_hours=hours)
+    day = analysis.simulate(LOAD, PV, settings, periods)
+    for h in day["hours"][1:5]:
+        assert h["discharge"] == 0 and h["import"] >= 0.5  # the home runs on the grid

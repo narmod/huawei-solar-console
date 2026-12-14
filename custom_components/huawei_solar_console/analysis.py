@@ -28,10 +28,14 @@ except ImportError:  # loaded on its own (unit tests without the package)
 # too little sun to judge anything (snow, a week of fog...).
 DIAG_MIN_MEDIAN_KWH = 0.3
 # A panel normally keeps the same place among its neighbours (a panel in the
-# shade of a chimney is always lower). What matters is a DROP from its usual
-# ratio: more than WARN points is worth a look, more than BAD is a problem.
-DIAG_WARN_DROP = 0.12
-DIAG_BAD_DROP = 0.25
+# shade of a chimney is always lower). What matters is a DROP compared with the
+# panels that usually produce like it: more than WARN (relative) is worth a
+# look, more than BAD is a problem.
+DIAG_WARN_DROP = 0.15
+DIAG_BAD_DROP = 0.30
+# Panels whose usual ratios differ by less than this share are "peers" (same
+# orientation, same shade): they move together with the seasons.
+PEER_TOLERANCE = 0.15
 # Without history yet, only very low panels are flagged.
 DIAG_WARN_RATIO = 0.70
 DIAG_BAD_RATIO = 0.50
@@ -60,11 +64,38 @@ def optimizer_diagnosis(
     enough_sun = median_recent >= DIAG_MIN_MEDIAN_KWH
     has_reference = median_reference >= DIAG_MIN_MEDIAN_KWH
 
+    ratios = {serial: _ratio(recent.get(serial), median_recent) for serial in recent}
+    ratios_ref = {
+        serial: (_ratio(reference.get(serial), median_reference) if has_reference else None) for serial in recent
+    }
+
+    def expected(serial: str) -> float | None:
+        """Ratio this panel should have now, judging by its usual peers.
+
+        Panels facing the same way (same usual ratio, within PEER_TOLERANCE)
+        move together when the sun gets lower or the weather changes: their
+        median change is applied to this panel's usual ratio. A drop is then
+        what this panel lost compared with its peers.
+        """
+        ref = ratios_ref.get(serial)
+        if ref is None or ref <= 0:
+            return None
+        changes = [
+            ratios[other] / ratios_ref[other]
+            for other in recent
+            if ratios.get(other) is not None
+            and ratios_ref.get(other)
+            and abs(ratios_ref[other] - ref) / ref <= PEER_TOLERANCE
+        ]
+        return ref * median(changes) if changes else ref
+
     rows = []
     for serial in sorted(recent):
-        ratio = _ratio(recent.get(serial), median_recent)
-        ratio_ref = _ratio(reference.get(serial), median_reference) if has_reference else None
-        drop = (ratio_ref - ratio) if ratio is not None and ratio_ref is not None else None
+        ratio = ratios[serial]
+        ratio_ref = ratios_ref[serial]
+        target = expected(serial)
+        # Relative drop compared with what its peers did (0.2 = 20 % lower).
+        drop = ((target - ratio) / target) if ratio is not None and target else None
         if not enough_sun or ratio is None:
             status = "unknown"
         elif drop is not None:
@@ -78,6 +109,7 @@ def optimizer_diagnosis(
                 "reference_kwh": reference.get(serial),
                 "ratio": ratio,
                 "ratio_reference": ratio_ref,
+                "expected_ratio": target,
                 "drop": drop,
                 "status": status,
                 "hint": _diagnosis_hint(status, drop, lang),
@@ -381,7 +413,12 @@ def simulate_day(load: list[float], pv: list[float], s: SimSettings, start_soc: 
             soc_kwh += charged * BATTERY_EFFICIENCY
             exported = net - charged
         else:
-            can_discharge = 1.0 - (s.grid_charge_hours[hour] if s.tou_mode else 0.0)
+            # While the battery charges from the grid, the home runs on the grid
+            # too: the battery does not discharge during that share of the hour.
+            # In TOU mode, discharging is also blocked in the charge periods.
+            charging_share = grid_share if soc_kwh < grid_ceiling else 0.0
+            tou_share = s.grid_charge_hours[hour] if s.tou_mode else 0.0
+            can_discharge = 1.0 - max(charging_share, tou_share)
             discharged = max(min(-net, s.max_discharge_kw * can_discharge, (soc_kwh - floor) * BATTERY_EFFICIENCY), 0.0)
             soc_kwh -= discharged / BATTERY_EFFICIENCY
             imported = -net - discharged

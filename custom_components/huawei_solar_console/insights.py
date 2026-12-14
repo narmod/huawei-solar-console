@@ -395,7 +395,17 @@ class Insights:
         hours_hc = [hc_fraction(h, hc) for h in range(24)]
         grid_hours = hours_tou if mode.startswith("time_of_use") else hours_hc
         sources = await self.energy_sources()
+        # Average price actually paid over the same days (cost / energy bought),
+        # else the current price of the Energy dashboard.
         price = sources["import_price"]
+        if sources["import_cost"]:
+            tz = dt_util.get_default_time_zone()
+            end = datetime.combine(dt_util.now().date(), time(), tz)
+            start = end - timedelta(days=SIM_PROFILE_DAYS)
+            cost = sum([c for i in sources["import_cost"] if (c := await self._change(i, start, end)) is not None])
+            bought = sum([e for i in sources["grid_import"] if (e := await self._change(i, start, end)) is not None])
+            if cost > 0 and bought > 0:
+                price = cost / bought
         results = {}
         for name, overrides in (("current", None), ("proposal", proposal)):
             settings = sim_settings_from(current, capacity, grid_hours, overrides)
