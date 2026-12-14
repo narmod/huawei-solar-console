@@ -4,13 +4,14 @@ from __future__ import annotations
 
 DOMAIN = "huawei_solar_console"
 HUAWEI_DOMAIN = "huawei_solar"
-VERSION = "0.3.1"
+VERSION = "0.4.0"
 
 CONF_HUAWEI_ENTRY_ID = "huawei_entry_id"
 CONF_PAUSE_ENTITY = "pause_entity"
 CONF_NOTIFY_TARGETS = "notify_targets"  # notify services, e.g. ["mobile_app_phone"]
 CONF_NOTIFY_EXTERNAL = "notify_external_changes"  # warn when a setting changes outside HA
 CONF_EXPERT_MODE = "expert_mode"  # battery declaration writes, off by default
+CONF_HC_PERIODS = "hc_periods"  # off-peak hours, e.g. "00:56-06:56, 14:56-16:56"
 
 STORAGE_VERSION = 1
 MAX_BACKUPS = 30
@@ -74,3 +75,12 @@ ATTR_MINUTES = "minutes"
 ATTR_REGISTER = "register"
 ATTR_CONFIRMATION = "confirmation"
 ATTR_DAYS = "days"
+
+# v0.4 services and attributes
+SERVICE_START_HOLIDAY = "start_holiday"
+SERVICE_STOP_HOLIDAY = "stop_holiday"
+SERVICE_BATTERY_SNAPSHOT = "battery_snapshot"
+SERVICE_MONTHLY_REPORT = "monthly_report"
+ATTR_UNTIL = "until"
+ATTR_RESERVE_SOC = "reserve_soc"
+ATTR_MONTH = "month"

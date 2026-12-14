@@ -2,7 +2,7 @@
 
 *Français ci-dessous · English below*
 
-> **Statut : expérimental (v0.3).** v0.2 utilisée sur un vrai SUN2000-6KTL-L1 + LUNA2000 ; les nouveautés v0.3 sont testées avec des données simulées. Le mode expert n'a pas encore été essayé sur un vrai onduleur.
+> **Statut : expérimental (v0.4).** v0.3 utilisée sur un vrai SUN2000-6KTL-L1 + LUNA2000 (15 optimiseurs) ; les nouveautés v0.4 sont testées avec des données simulées. Le mode expert n'a pas encore été essayé sur un vrai onduleur.
 
 Une console « façon app SUN2000 » dans Home Assistant pour les onduleurs Huawei SUN2000 et les batteries LUNA2000.
 Elle **s'appuie sur l'intégration [Huawei Solar](https://github.com/wlcrs/huawei_solar)** et n'ouvre aucune connexion Modbus en plus : l'onduleur n'en accepte qu'une.
@@ -34,6 +34,16 @@ Nouveautés v0.3 (lectures faites à la demande, par la connexion de Huawei Sola
 - **Heure de l'onduleur** : écart avec Home Assistant et fuseau horaire, réglable (le fuseau seulement).
 - **Français et anglais** : le panneau suit la langue du profil Home Assistant, les messages celle du serveur ; toute autre langue s'affiche en anglais. Pour ajouter une langue : un dictionnaire dans `www/huawei-solar-console-panel.js` et dans `i18n.py`, plus un fichier `translations/<langue>.json`.
 
+Nouveautés v0.4 :
+
+- **Diagnostic des panneaux** (onglet Optimiseurs) : chaque optimiseur est comparé aux autres sur 7 jours, puis à sa place habituelle sur les 4 semaines d'avant. Un panneau toujours à l'ombre reste « normal » ; un panneau qui baisse (salissure, nouvelle ombre, connecteur, optimiseur) est signalé. Vérification chaque soir à 20 h 30, notification au plus une fois par semaine et par panneau.
+- **Santé de la batterie dans le temps** : un relevé par jour (SOH, cycles complets équivalents, écarts de charge, de température et d'usure entre modules), gardé deux ans, avec courbes et alertes.
+- **Bilan du mois** : production, consommation, achats (part en heures creuses), injection, autoconsommation, autonomie, coût et économies, d'après les compteurs et les prix du **tableau Énergie** de Home Assistant. Texte à copier pour le partager.
+- **Mode absence / vacances** : sauvegarde, pause de ta gestion automatique, arrêt de la charge forcée et de la charge depuis le réseau, réserve de batterie facultative ; tout est remis et vérifié à 6 h le jour du retour (ou avec un bouton).
+- **Simulateur** : compare tes réglages actuels et une proposition sur une journée type des 14 derniers jours (achats en heures creuses / pleines, injection, SOC, coût), puis applique la proposition si tu le veux (sauvegarde avant).
+- **Assistant de démarrage** et **détection du modèle** : liste de ce qui est prêt ou à faire, et les onglets qui ne s'appliquent pas (pas de batterie, pas d'optimiseurs) sont masqués.
+- Nouvelle option : **heures creuses** (ex. `00:56-06:56, 14:56-16:56`) pour le bilan et le simulateur.
+
 Volontairement **non modifiables** : arrêt/démarrage de l'onduleur, bascule hors réseau, code réseau, mise à jour du firmware.
 
 ### Prévu
@@ -44,6 +54,7 @@ Volontairement **non modifiables** : arrêt/démarrage de l'onduleur, bascule ho
 
 - Home Assistant 2026.8 ou plus récent.
 - L'intégration Huawei Solar configurée, **avec l'accès installateur** (écriture des paramètres).
+- Pour le bilan et le simulateur : le **tableau Énergie** de Home Assistant avec le réseau et le solaire (et la batterie).
 
 ## Installation
 
@@ -68,6 +79,9 @@ Volontairement **non modifiables** : arrêt/démarrage de l'onduleur, bascule ho
 | `huawei_solar_console.test_notification` | Envoyer une notification de test |
 | `huawei_solar_console.set_time_zone` | Fuseau horaire de l'onduleur (`minutes`, ex. 60) |
 | `huawei_solar_console.expert_battery_write` | Mode expert : déclarer une batterie ou un module dans un emplacement vide |
+| `huawei_solar_console.start_holiday` / `stop_holiday` | Mode absence (`until` = date de retour, `reserve_soc` facultatif) |
+| `huawei_solar_console.battery_snapshot` | Relever la santé de la batterie maintenant |
+| `huawei_solar_console.monthly_report` | Bilan d'un mois (`month` = AAAA-MM) |
 
 ## ⚠️ Avertissement
 
@@ -78,4 +92,4 @@ Ce projet écrit des paramètres dans ton onduleur. Garde l'application SUN2000 
 ## English
 
 A SUN2000-app-like console for Huawei SUN2000 inverters and LUNA2000 batteries, built **on top of the [Huawei Solar](https://github.com/wlcrs/huawei_solar) integration** (no second Modbus connection).
-Sidebar panel, dated settings backups, verified restore, TOU editor with validation, alarm and optimizer sensors, an `huawei_solar_console_alarm` event, forced charge/discharge with guard rails, bound-checked settings writes, ready-made notifications, a change journal (who changed what), backup export/import, grid feed-in limitation, Huawei's official inverter password reset procedure (keeps the FusionSolar plant and history), battery units/packs details, inverter alarm history, inverter clock and time zone, and an expert-mode (off by default) battery declaration wizard that only fills empty slots, with read-back and automatic undo. Requires Home Assistant 2026.8+ and Huawei Solar with installer access. The panel and messages are available in English and French (English for any other language). Install as a HACS custom repository (category *Integration*). Use at your own risk; not affiliated with Huawei.
+Sidebar panel, dated settings backups, verified restore, TOU editor with validation, alarm and optimizer sensors, an `huawei_solar_console_alarm` event, forced charge/discharge with guard rails, bound-checked settings writes, ready-made notifications, a change journal (who changed what), backup export/import, grid feed-in limitation, Huawei's official inverter password reset procedure (keeps the FusionSolar plant and history), battery units/packs details, inverter alarm history, inverter clock and time zone, an expert-mode (off by default) battery declaration wizard that only fills empty slots, with read-back and automatic undo, and (v0.4) a panel diagnosis that compares each optimizer with the others and with its usual place, battery health tracking (SOH, cycles, pack spreads), a monthly report from the Energy dashboard, a one-click holiday mode with automatic return, a settings simulator on a typical recent day, a setup assistant and model detection that hides tabs that do not apply. Requires Home Assistant 2026.8+ and Huawei Solar with installer access. The panel and messages are available in English and French (English for any other language). Install as a HACS custom repository (category *Integration*). Use at your own risk; not affiliated with Huawei.

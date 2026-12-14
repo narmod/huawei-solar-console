@@ -149,4 +149,54 @@ EN: dict[str, str] = {
         "Not available yet: Huawei does not document the optimizer search command. It will come after capturing the SUN2000 app traffic.",
     "Aucune console onduleur chargée.": "No inverter console loaded.",
     "Plusieurs onduleurs : précise config_entry_id.": "Several inverters: give config_entry_id.",
+    # analysis.py / insights.py — v0.4
+    "Trop peu de soleil sur la période pour comparer les panneaux.": "Too little sun over the period to compare the panels.",
+    "Pas encore assez d'historique : seuls les panneaux très en dessous des autres sont signalés.":
+        "Not enough history yet: only panels far below the others are flagged.",
+    "Nettement plus bas que d'habitude par rapport aux autres : vérifier salissure, nouvelle ombre, connecteurs ou optimiseur.":
+        "Much lower than usual compared with the others: check for dirt, new shade, connectors or the optimizer.",
+    "Un peu plus bas que d'habitude : à surveiller (feuilles, fientes, neige ?).":
+        "A bit lower than usual: keep an eye on it (leaves, bird droppings, snow?).",
+    "Écart de charge entre modules : {value} points.": "Charge difference between modules: {value} points.",
+    "Écart de température entre modules : {value} °C.": "Temperature difference between modules: {value} °C.",
+    "Un module a beaucoup moins travaillé que les autres ({value} %).": "One module worked much less than the others ({value} %).",
+    "Heures creuses au mauvais format : « {part} » (attendu HH:MM-HH:MM, séparées par des virgules).":
+        "Off-peak hours in the wrong format: \"{part}\" (expected HH:MM-HH:MM, separated by commas).",
+    "{serial} : {ratio} % des autres (d'habitude {usual} %).": "{serial}: {ratio} % of the others (usually {usual} %).",
+    "🔎 Panneau à vérifier": "🔎 Panel to check",
+    "Diagnostic : {count} panneau(x) en baisse": "Diagnosis: {count} panel(s) dropping",
+    "Aucune batterie déclarée : rien à suivre.": "No battery declared: nothing to follow.",
+    "Mois au format AAAA-MM attendu.": "Month expected as YYYY-MM.",
+    "Le tableau Énergie de Home Assistant n'a pas de compteur réseau : ajoute-le dans Paramètres › Tableaux de bord › Énergie.":
+        "Home Assistant's Energy dashboard has no grid meter: add it in Settings › Dashboards › Energy.",
+    "Réglage non simulable : {keys}": "Setting that cannot be simulated: {keys}",
+    "Pas assez d'historique dans le tableau Énergie pour simuler (il faut quelques jours).":
+        "Not enough Energy dashboard history to simulate (a few days are needed).",
+    "Heures creuses non renseignées dans les options : la charge depuis le réseau n'est pas simulée.":
+        "No off-peak hours in the options: grid charging is not simulated.",
+    "Avant réglages du simulateur": "Before simulator settings",
+    "Simulateur : {count} réglage(s) appliqué(s)": "Simulator: {count} setting(s) applied",
+    "Le mode absence est déjà actif.": "Holiday mode is already on.",
+    "La date de retour doit être dans le futur.": "The return date must be in the future.",
+    "Réglage « Charge depuis le réseau » introuvable : mode absence impossible.":
+        "\"Charge from grid\" setting not found: holiday mode is not possible.",
+    "Réserve trop haute : l'onduleur accepte au plus {max} %.": "Reserve too high: the inverter accepts at most {max} %.",
+    "Avant le mode absence": "Before holiday mode",
+    "Mode absence activé (retour : {until})": "Holiday mode on (return: {until})",
+    "Le mode absence n'est pas actif.": "Holiday mode is not on.",
+    "⚠️ Fin du mode absence": "⚠️ End of holiday mode",
+    "Restauration impossible : {error}. Restaure la sauvegarde à la main.": "Restore failed: {error}. Restore the backup by hand.",
+    "Mode absence terminé, réglages restaurés": "Holiday mode ended, settings restored",
+    "🏠 Mode absence terminé": "🏠 Holiday mode ended",
+    "Réglages d'avant le départ restaurés ({count} écrit(s)).": "Settings from before leaving restored ({count} written).",
+    "Accès en écriture (identifiant installateur dans Huawei Solar, option « réglages de l'onduleur » activée)":
+        "Write access (installer login in Huawei Solar, \"inverter settings\" option on)",
+    "Batterie détectée": "Battery detected",
+    "Optimiseurs détectés ({count})": "Optimizers detected ({count})",
+    "Première sauvegarde des réglages": "First settings backup",
+    "Téléphone(s) pour les alertes (options de la console)": "Phone(s) for alerts (console options)",
+    "Interrupteur de pause de ton automatisation (facultatif)": "Pause switch of your automation (optional)",
+    "Tableau Énergie de HA avec réseau et solaire (bilan, simulateur)": "HA Energy dashboard with grid and solar (report, simulator)",
+    "Heures creuses dans les options (facultatif)": "Off-peak hours in the options (optional)",
+    "Premier relevé de santé batterie": "First battery health record",
 }

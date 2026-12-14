@@ -1,6 +1,7 @@
 {
   "domain": "huawei_solar_console",
   "name": "Huawei Solar Console",
+  "after_dependencies": ["energy", "recorder"],
   "codeowners": ["@narmod"],
   "config_flow": true,
   "dependencies": ["huawei_solar", "http", "frontend", "panel_custom", "websocket_api"],
@@ -9,5 +10,5 @@
   "iot_class": "calculated",
   "issue_tracker": "https://github.com/narmod/huawei-solar-console/issues",
   "requirements": [],
-  "version": "0.3.1"
+  "version": "0.4.0"
 }

@@ -17,6 +17,7 @@ from homeassistant.helpers.typing import ConfigType
 
 from . import websocket
 from .console import Console
+from .insights import Insights
 from .const import (
     ATTR_ACTION,
     ATTR_BACKUP_ID,
@@ -34,6 +35,14 @@ from .const import (
     ATTR_POWER,
     ATTR_TARGET_SOC,
     ATTR_VALUE,
+    ATTR_MONTH,
+    ATTR_RESERVE_SOC,
+    ATTR_UNTIL,
+    CONF_HC_PERIODS,
+    SERVICE_BATTERY_SNAPSHOT,
+    SERVICE_MONTHLY_REPORT,
+    SERVICE_START_HOLIDAY,
+    SERVICE_STOP_HOLIDAY,
     CONF_EXPERT_MODE,
     CONF_HUAWEI_ENTRY_ID,
     CONF_NOTIFY_EXTERNAL,
@@ -231,6 +240,45 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
         schema=vol.Schema({**_ENTRY, vol.Required(ATTR_MINUTES): vol.Coerce(int)}),
         supports_response=SupportsResponse.OPTIONAL,
     )
+    # ---- v0.4: holiday mode, battery health snapshot, monthly report
+    async def start_holiday(call: ServiceCall) -> ServiceResponse:
+        return await _console(call).insights.async_start_holiday(
+            call.data.get(ATTR_UNTIL), call.data.get(ATTR_RESERVE_SOC), call.context
+        )
+
+    async def stop_holiday(call: ServiceCall) -> ServiceResponse:
+        return await _console(call).insights.async_stop_holiday(call.context)
+
+    async def battery_snapshot(call: ServiceCall) -> ServiceResponse:
+        return await _console(call).insights.async_take_snapshot()
+
+    async def monthly_report(call: ServiceCall) -> ServiceResponse:
+        return await _console(call).insights.async_monthly_report(call.data.get(ATTR_MONTH))
+
+    hass.services.async_register(
+        DOMAIN, SERVICE_START_HOLIDAY, start_holiday,
+        schema=vol.Schema(
+            {
+                **_ENTRY,
+                vol.Optional(ATTR_UNTIL): cv.date,
+                vol.Optional(ATTR_RESERVE_SOC): vol.All(vol.Coerce(float), vol.Range(min=0, max=100)),
+            }
+        ),
+        supports_response=SupportsResponse.OPTIONAL,
+    )
+    hass.services.async_register(
+        DOMAIN, SERVICE_STOP_HOLIDAY, stop_holiday,
+        schema=vol.Schema(_ENTRY), supports_response=SupportsResponse.OPTIONAL,
+    )
+    hass.services.async_register(
+        DOMAIN, SERVICE_BATTERY_SNAPSHOT, battery_snapshot,
+        schema=vol.Schema(_ENTRY), supports_response=SupportsResponse.OPTIONAL,
+    )
+    hass.services.async_register(
+        DOMAIN, SERVICE_MONTHLY_REPORT, monthly_report,
+        schema=vol.Schema({**_ENTRY, vol.Optional(ATTR_MONTH): vol.Match(r"^\d{4}-\d{2}$")}),
+        supports_response=SupportsResponse.ONLY,
+    )
     hass.services.async_register(
         DOMAIN, SERVICE_EXPERT_WRITE, expert_battery_write,
         schema=vol.Schema(
@@ -277,9 +325,15 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConsoleConfigEntry) -> b
         entry.options.get(CONF_EXPERT_MODE, False),
     )
     await console.async_load()
+    # v0.4 history-based features (diagnosis, battery health, report, holiday...).
+    console.insights = Insights(console, entry.options.get(CONF_HC_PERIODS, ""))
+    await console.insights.async_load()
     entry.runtime_data = console
     # Journal, alarm notifications and optimizer watch; stopped when unloaded.
     for unsub in console.async_start():
+        entry.async_on_unload(unsub)
+    # Daily battery snapshot and panel check, holiday return timer.
+    for unsub in console.insights.async_start():
         entry.async_on_unload(unsub)
 
     if PANEL_URL_PATH not in hass.data.get(frontend.DATA_PANELS, {}):

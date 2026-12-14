@@ -113,6 +113,8 @@ class Console:
         self._watched: set[str] = set()
         self._optimizer_missing_since: datetime | None = None
         self._optimizer_alert_sent = False
+        # Set by __init__ right after creation (v0.4 features, see insights.py).
+        self.insights: Any = None
 
     @property
     def lang(self) -> str:

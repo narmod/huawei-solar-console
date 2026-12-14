@@ -27,16 +27,34 @@ const t = (text, vars = {}) => {
 const dateLocale = () => (LANG === "fr" ? "fr-FR" : undefined);
 const fmtDate = (v) => new Date(v).toLocaleString(dateLocale());
 
+// [key, label, what the installation must have] — model detection hides the
+// tabs that do not apply (no battery, no optimizers).
 const TABS = [
   ["identity", "Identité"],
-  ["battery", "Batterie & puissances"],
-  ["packs", "Modules batterie"],
+  ["battery", "Batterie & puissances", "battery"],
+  ["packs", "Modules batterie", "battery"],
+  ["health", "Santé batterie", "battery"],
   ["modes", "Modes & TOU"],
-  ["optimizers", "Optimiseurs"],
+  ["simulator", "Simulateur", "battery"],
+  ["holiday", "Absence", "battery"],
+  ["optimizers", "Optimiseurs", "optimizers"],
+  ["report", "Bilan du mois"],
   ["alarms", "Alarmes"],
   ["backups", "Sauvegardes"],
   ["journal", "Journal"],
+  ["setup", "Assistant de démarrage"],
   ["reset", "Mot de passe onduleur"],
+];
+
+// Settings the simulator can change, with their input type.
+const SIM_FIELDS = [
+  ["working_mode", "select"],
+  ["charge_from_grid", "switch"],
+  ["discharging_cutoff_soc", "number"],
+  ["charging_cutoff_soc", "number"],
+  ["grid_charge_cutoff_soc", "number"],
+  ["grid_charging_power", "number"],
+  ["max_discharging_power", "number"],
 ];
 
 const MODE_LABELS = {
@@ -137,6 +155,9 @@ class HuaweiSolarConsolePanel extends HTMLElement {
     this._lastRender = 0;
     // Data read on demand through huawei_solar's connection (never on every refresh).
     this._extra = { battery: null, history: null, clock: null, errors: {} };
+    // v0.4 reads (from Home Assistant's history, cheap): loaded when a tab opens.
+    this._v4 = { setup: null, diagnosis: null, health: null, report: null, simulation: null, errors: {}, loading: {} };
+    this._month = null;
   }
 
   set panel(panel) {
@@ -168,6 +189,10 @@ class HuaweiSolarConsolePanel extends HTMLElement {
       if (entryId) msg.entry_id = entryId;
       this._info = await this._hass.connection.sendMessagePromise(msg);
       this._error = null;
+      // What the installation has (battery, optimizers…), for the tabs and the assistant.
+      this._v4.setup = await this._hass.connection
+        .sendMessagePromise({ type: `${DOMAIN}/setup_status`, entry_id: this._info.entry_id })
+        .catch(() => this._v4.setup);
     } catch (err) {
       this._error = err.message || String(err);
     }
@@ -425,7 +450,7 @@ class HuaweiSolarConsolePanel extends HTMLElement {
           <td>${esc(this._val(e.temperature))}</td><td>${esc(this._val(e.running_status, false))}</td><td>${esc(bad ? alarm : "OK")}</td></tr>`;
       })
       .join("");
-    return `<div class="card"><h2>${esc(t("Chaînes PV"))}</h2><table>
+    return `${this._diagnosisCard()}<div class="card"><h2>${esc(t("Chaînes PV"))}</h2><table>
         ${this._row("PV1", this._val(d.pv_01_voltage) + " · " + this._val(d.pv_01_current))}
         ${this._row("PV2", this._val(d.pv_02_voltage) + " · " + this._val(d.pv_02_current))}
         ${this._row("Optimiseurs en ligne", this._val(d.nb_online_optimizers) + " / " + opts.length)}
@@ -517,8 +542,340 @@ class HuaweiSolarConsolePanel extends HTMLElement {
     }
   }
 
+  // ------------------------------------------------------------------ v0.4
+
+  // Reads a v0.4 command once per tab visit (they read HA's own history, not the inverter).
+  async _fetch(kind, type, extra = {}) {
+    this._v4.loading[kind] = true;
+    this._v4.errors[kind] = null;
+    this._render(true);
+    try {
+      this._v4[kind] = await this._hass.connection.sendMessagePromise({ type: `${DOMAIN}/${type}`, entry_id: this._info.entry_id, ...extra });
+    } catch (err) {
+      this._v4.errors[kind] = err.message || String(err);
+    }
+    this._v4.loading[kind] = false;
+    this._render(true);
+  }
+
+  _v4Status(kind) {
+    if (this._v4.loading[kind]) return `<p>${esc(t("Calcul en cours…"))}</p>`;
+    if (this._v4.errors[kind]) return `<p class="warn">${esc(this._v4.errors[kind])}</p>`;
+    return "";
+  }
+
+  _tabAllowed(need) {
+    const caps = this._v4.setup?.capabilities;
+    if (!need || !caps) return true;
+    if (need === "battery") return caps.battery;
+    if (need === "optimizers") return caps.optimizers > 0;
+    return true;
+  }
+
+  _pct(v, digits = 0) {
+    return v === null || v === undefined ? "—" : `${(100 * v).toFixed(digits)} %`;
+  }
+
+  _kwh(v) {
+    return v === null || v === undefined ? "—" : `${Number(v).toFixed(1)} kWh`;
+  }
+
+  _money(v) {
+    if (v === null || v === undefined) return "—";
+    const currency = this._v4.report?.currency || this._v4.simulation?.currency || "EUR";
+    try {
+      return new Intl.NumberFormat(dateLocale(), { style: "currency", currency }).format(v);
+    } catch (e) {
+      return `${v.toFixed(2)} ${currency}`;
+    }
+  }
+
+  // 1. Panels: compare each optimizer with the others and with its usual place.
+  _diagnosisCard() {
+    const d = this._v4.diagnosis;
+    let body = this._v4Status("diagnosis");
+    if (d) {
+      const icon = { ok: "✅", warn: "⚠️", bad: "❌", unknown: "…" };
+      const rows = d.optimizers
+        .slice()
+        .sort((a, b) => (a.ratio ?? 9) - (b.ratio ?? 9))
+        .map((r) => `<tr class="${r.status === "bad" ? "bad" : r.status === "warn" ? "warnrow" : ""}">
+          <td>${icon[r.status]} ${esc(r.serial)}</td><td>${esc(this._kwh(r.recent_kwh))}</td>
+          <td>${esc(this._pct(r.ratio))}</td><td>${esc(this._pct(r.ratio_reference))}</td><td>${esc(r.hint || "")}</td></tr>`)
+        .join("");
+      body = `${d.note ? `<p class="muted">${esc(d.note)}</p>` : ""}
+        <p>${esc(t("{ok} normal(aux), {warn} à surveiller, {bad} à vérifier.", d.counts))}</p>
+        <table class="grid"><tr><th>${esc(t("Optimiseur"))}</th><th>${esc(t("{n} derniers jours", { n: d.recent_days }))}</th>
+          <th>${esc(t("Par rapport à la médiane"))}</th><th>${esc(t("D'habitude"))}</th><th></th></tr>${rows}</table>`;
+    }
+    return `<div class="card"><h2>${esc(t("Diagnostic des panneaux"))}</h2>${body}
+      <p class="muted">${esc(t("Chaque panneau est comparé aux autres, puis à sa place habituelle (4 semaines avant) : un panneau toujours à l'ombre reste normal, un panneau qui baisse est signalé. Vérification chaque soir à 20 h 30, avec une notification au plus une fois par semaine et par panneau."))}</p>
+      <p><button id="diag-run">${esc(t("Recalculer"))}</button></p></div>`;
+  }
+
+  // 2. Battery health over time.
+  _sparkline(points, key) {
+    const values = points.map((p) => p[key]).filter((v) => v !== null && v !== undefined);
+    if (values.length < 2) return "";
+    const min = Math.min(...values), max = Math.max(...values);
+    const span = max - min || 1;
+    const coords = values.map((v, i) => `${(i / (values.length - 1)) * 300},${40 - ((v - min) / span) * 36 - 2}`).join(" ");
+    return `<svg viewBox="0 0 300 40" width="300" height="40" role="img" aria-label="${esc(key)}"><polyline fill="none" stroke="var(--primary-color)" stroke-width="2" points="${coords}"/></svg>
+      <span class="muted">${esc(min)} → ${esc(max)}</span>`;
+  }
+
+  _health() {
+    const h = this._v4.health;
+    let body = this._v4Status("health");
+    if (h && !h.units.length) body += `<p class="muted">${esc(t("Pas encore de relevé : le premier est fait chaque jour à 12 h 30, ou maintenant avec le bouton."))}</p>`;
+    const units = (h?.units || []).map((u) => {
+      const latest = (h.latest?.units || []).find((x) => x.unit === u.unit) || {};
+      const packs = (latest.packs || []).map((p) => `<tr><td>${esc(p.pack)}</td><td>${esc(p.serial)}</td><td>${esc(p.soc)} %</td><td>${esc(p.temperature)} °C</td><td>${esc(this._kwh(p.total_discharge))}</td></tr>`).join("");
+      return `<div class="card"><h2>${esc(t("Batterie {n}", { n: u.unit }))}</h2>
+        ${u.warnings.map((w) => `<p class="warn">⚠️ ${esc(w)}</p>`).join("")}
+        <table>
+          ${this._row("Santé (SOH)", u.soh === null ? "—" : `${u.soh} %` + (u.soh_change ? ` (${u.soh_change > 0 ? "+" : ""}${u.soh_change} ${t("depuis le {d}", { d: u.since })})` : ""))}
+          ${this._row("Cycles complets équivalents", u.cycles ?? "—")}
+          ${this._row("Cycles par mois", u.cycles_per_month ?? t("après 7 jours de relevés"))}
+          ${this._row("Écart de charge entre modules", latest.soc_spread === null || latest.soc_spread === undefined ? "—" : `${latest.soc_spread} pts`)}
+          ${this._row("Écart de température entre modules", latest.temperature_spread === null || latest.temperature_spread === undefined ? "—" : `${latest.temperature_spread.toFixed(1)} °C`)}
+          ${this._row("Écart d'usure (énergie déchargée)", latest.discharge_spread_pct === null || latest.discharge_spread_pct === undefined ? "—" : `${latest.discharge_spread_pct} %`)}
+          ${this._row("Relevés depuis", `${u.since} (${u.history.length})`)}
+        </table>
+        <p>${esc(t("Santé"))} : ${this._sparkline(u.history, "soh")}</p>
+        <p>${esc(t("Cycles"))} : ${this._sparkline(u.history, "cycles")}</p>
+        ${packs ? `<table class="grid"><tr><th>${esc(t("Module"))}</th><th>${esc(t("N° de série"))}</th><th>SOC</th><th>${esc(t("Temp. max"))}</th><th>${esc(t("Total déchargé"))}</th></tr>${packs}</table>` : ""}
+      </div>`;
+    }).join("");
+    return `${body}${units}<div class="card"><p class="muted">${esc(t("Un relevé par jour à 12 h 30 (lecture directe de la batterie), gardé deux ans. Les cycles sont estimés : énergie déchargée ÷ capacité. Un module qui chauffe plus, se charge moins ou travaille moins que les autres est signalé."))}</p>
+      <p><button id="health-snapshot">${esc(t("Relever maintenant"))}</button></p></div>`;
+  }
+
+  // 3. Monthly report, from the Energy dashboard meters.
+  _report() {
+    const r = this._v4.report;
+    const month = this._month || new Date().toISOString().slice(0, 7);
+    let body = this._v4Status("report");
+    if (r) {
+      const b = r.balance, m = r.money;
+      body += `<table>
+        ${this._row("Production solaire", this._kwh(b.pv))}
+        ${this._row("Consommation de la maison", this._kwh(b.consumption))}
+        ${this._row("Achetée au réseau", this._kwh(b.grid_import) + (m.hc_import !== null ? ` (${t("dont {p} en heures creuses", { p: this._pct(m.hc_share) })})` : ""))}
+        ${this._row("Injectée au réseau", this._kwh(b.grid_export))}
+        ${this._row("Batterie : chargée / déchargée", `${this._kwh(b.battery_in)} / ${this._kwh(b.battery_out)}`)}
+        ${this._row("Autoconsommation (solaire utilisé sur place)", this._pct(b.self_consumption_rate))}
+        ${this._row("Autonomie (part non achetée)", this._pct(b.autonomy))}
+        ${this._row("Coût des achats", this._money(m.import_cost))}
+        ${this._row("Prix moyen payé", m.average_price === null ? "—" : `${m.average_price.toFixed(4)} /kWh`)}
+        ${this._row("Économies grâce au solaire", this._money(m.solar_savings))}
+        ${this._row("Revente", this._money(m.export_income))}
+      </table>
+      ${r.partial ? `<p class="muted">${esc(t("Mois en cours : chiffres jusqu'à maintenant."))}</p>` : ""}
+      <p class="muted">${esc(t("Compteurs du tableau Énergie de Home Assistant. Économies = énergie solaire utilisée sur place × prix moyen payé. Heures creuses : réglées dans les options de la console."))}</p>
+      <p><button id="report-copy">${esc(t("Copier le bilan (texte à partager)"))}</button></p>`;
+    }
+    return `<div class="card"><h2>${esc(t("Bilan du mois"))}</h2>
+      <p><input type="month" id="report-month" value="${esc(month)}"> <button id="report-run">${esc(t("Afficher"))}</button></p>${body}</div>`;
+  }
+
+  _reportText() {
+    const r = this._v4.report;
+    const b = r.balance, m = r.money;
+    return [
+      `☀️ ${t("Bilan solaire")} ${r.month}${r.partial ? " (" + t("en cours") + ")" : ""}`,
+      `${t("Production solaire")} : ${this._kwh(b.pv)}`,
+      `${t("Consommation de la maison")} : ${this._kwh(b.consumption)}`,
+      `${t("Autoconsommation (solaire utilisé sur place)")} : ${this._pct(b.self_consumption_rate)}`,
+      `${t("Autonomie (part non achetée)")} : ${this._pct(b.autonomy)}`,
+      `${t("Achetée au réseau")} : ${this._kwh(b.grid_import)}`,
+      `${t("Injectée au réseau")} : ${this._kwh(b.grid_export)}`,
+      `${t("Économies grâce au solaire")} : ${this._money(m.solar_savings)}`,
+    ].join("\n");
+  }
+
+  // 5. Simulator: current settings vs a proposal, on a typical recent day.
+  _simulator() {
+    const settings = this._info.settings;
+    const current = Object.fromEntries(settings.map((s) => [s.key, this._state(s.entity_id)?.state]));
+    const fields = SIM_FIELDS.filter(([key]) => settings.some((s) => s.key === key)).map(([key, kind]) => {
+      const setting = settings.find((s) => s.key === key);
+      const state = this._state(setting.entity_id);
+      const value = this._simDraft?.[key] ?? current[key];
+      let input;
+      if (kind === "select") {
+        input = `<select class="sim" data-key="${key}">${(state?.attributes.options || []).map((o) => `<option value="${esc(o)}" ${o === value ? "selected" : ""}>${esc(modeLabel(o))}</option>`).join("")}</select>`;
+      } else if (kind === "switch") {
+        input = `<select class="sim" data-key="${key}"><option value="on" ${value === "on" ? "selected" : ""}>${esc(t("oui"))}</option><option value="off" ${value === "off" ? "selected" : ""}>${esc(t("non"))}</option></select>`;
+      } else {
+        input = `<input class="sim" type="number" data-key="${key}" value="${esc(Number(value))}" min="${esc(state?.attributes.min ?? 0)}" max="${esc(state?.attributes.max ?? 100000)}" step="${esc(state?.attributes.step ?? 1)}">`;
+      }
+      return `<tr><th>${esc(this._label(setting))}</th><td>${esc(modeLabel(current[key]))}</td><td>${input}</td></tr>`;
+    }).join("");
+    const sim = this._v4.simulation;
+    let result = this._v4Status("simulation");
+    if (sim) {
+      const c = sim.current, p = sim.proposal;
+      const diff = (a, b) => (b - a >= 0 ? "+" : "") + (b - a).toFixed(2);
+      const cost = (x) => (sim.price ? this._money(x.import * sim.price) : "—");
+      result += `<p class="muted">${esc(t("Journée type des {n} derniers jours : consommation {load}, production {pv}, batterie {cap}.", { n: sim.days, load: this._kwh(sim.load_kwh), pv: this._kwh(sim.pv_kwh), cap: this._kwh(sim.capacity_kwh) }))}</p>
+        ${sim.note ? `<p class="warn">${esc(sim.note)}</p>` : ""}
+        <table class="grid"><tr><th></th><th>${esc(t("Actuel"))}</th><th>${esc(t("Proposé"))}</th><th>${esc(t("Écart"))}</th></tr>
+          <tr><td>${esc(t("Achat réseau / jour"))}</td><td>${this._kwh(c.import)}</td><td>${this._kwh(p.import)}</td><td>${diff(c.import, p.import)}</td></tr>
+          ${c.import_hc !== null ? `<tr><td>${esc(t("dont heures creuses"))}</td><td>${this._kwh(c.import_hc)}</td><td>${this._kwh(p.import_hc)}</td><td>${diff(c.import_hc, p.import_hc)}</td></tr>
+          <tr><td>${esc(t("dont heures pleines"))}</td><td>${this._kwh(c.import_hp)}</td><td>${this._kwh(p.import_hp)}</td><td>${diff(c.import_hp, p.import_hp)}</td></tr>` : ""}
+          <tr><td>${esc(t("Injection / jour"))}</td><td>${this._kwh(c.export)}</td><td>${this._kwh(p.export)}</td><td>${diff(c.export, p.export)}</td></tr>
+          <tr><td>${esc(t("Énergie fournie par la batterie"))}</td><td>${this._kwh(c.battery_throughput)}</td><td>${this._kwh(p.battery_throughput)}</td><td>${diff(c.battery_throughput, p.battery_throughput)}</td></tr>
+          <tr><td>${esc(t("SOC mini / maxi"))}</td><td>${c.soc_min.toFixed(0)} / ${c.soc_max.toFixed(0)} %</td><td>${p.soc_min.toFixed(0)} / ${p.soc_max.toFixed(0)} %</td><td></td></tr>
+          <tr><td>${esc(t("Coût approximatif / jour"))}</td><td>${cost(c)}</td><td>${cost(p)}</td><td></td></tr>
+        </table>
+        <p class="muted">${esc(t("Estimation simple, heure par heure, avec 90 % de rendement aller-retour : elle sert à comparer deux réglages, pas à prévoir la facture."))}</p>
+        <p><button id="sim-apply" ${Object.keys(sim.proposal_values).length ? "" : "disabled"}>${esc(t("Appliquer ces réglages"))}</button></p>`;
+    }
+    return `${this._autoWarning()}<div class="card"><h2>${esc(t("Simulateur"))}</h2>
+      <p class="muted">${esc(t("Change les valeurs de la colonne « Proposé », puis simule : rien n'est écrit dans l'onduleur avant le bouton « Appliquer »."))}</p>
+      <table class="grid"><tr><th>${esc(t("Réglage"))}</th><th>${esc(t("Actuel"))}</th><th>${esc(t("Proposé"))}</th></tr>${fields}</table>
+      <p><button id="sim-run">${esc(t("Simuler"))}</button> <button id="sim-reset">${esc(t("Revenir aux valeurs actuelles"))}</button></p>${result}</div>`;
+  }
+
+  _simProposal() {
+    const root = this.shadowRoot;
+    const proposal = {};
+    root.querySelectorAll(".sim").forEach((f) => {
+      const setting = this._info.settings.find((s) => s.key === f.dataset.key);
+      const current = this._state(setting.entity_id)?.state;
+      const value = f.value;
+      const same = f.type === "number" ? Number(value) === Number(current) : value === current;
+      if (!same) proposal[f.dataset.key] = f.type === "number" ? Number(value) : value;
+    });
+    return proposal;
+  }
+
+  // 4. Holiday mode.
+  _holiday() {
+    const h = this._info.holiday;
+    if (h) {
+      return `<div class="card"><h2>🏖️ ${esc(t("Mode absence actif"))}</h2><table>
+        ${this._row("Depuis", fmtDate(h.since))}
+        ${this._row("Retour prévu", h.until ? t("le {d} à 6 h (réglages remis automatiquement)", { d: h.until }) : t("pas de date : à arrêter à la main"))}
+        ${this._row("Réserve de la batterie", h.reserve_soc === null || h.reserve_soc === undefined ? t("inchangée") : `${h.reserve_soc} %`)}
+        ${this._row("Gestion automatique", h.paused ? t("en pause, relancée au retour") : t("non concernée"))}
+        ${this._row("Sauvegarde d'avant le départ", h.backup_id)}
+        </table><p><button id="holiday-stop">${esc(t("Je suis rentré : tout remettre comme avant"))}</button></p></div>`;
+    }
+    const tomorrow = new Date(Date.now() + 86400000).toISOString().slice(0, 10);
+    return `<div class="card"><h2>${esc(t("Mode absence / vacances"))}</h2>
+      <p>${esc(t("En un clic avant de partir :"))}</p>
+      <ul>
+        <li>${esc(t("sauvegarde de tous les réglages ;"))}</li>
+        <li>${esc(t("pause de la gestion automatique (si tu en as une) ;"))}</li>
+        <li>${esc(t("arrêt de la charge forcée et de la charge depuis le réseau : la maison consomme peu, le soleil suffit ;"))}</li>
+        <li>${esc(t("en option, une réserve plus haute dans la batterie (coupure de courant) ;"))}</li>
+        <li>${esc(t("au retour (à 6 h le jour choisi, ou avec le bouton) : tout est remis comme avant et vérifié."))}</li>
+      </ul>
+      <table>
+        <tr><th>${esc(t("Date de retour"))}</th><td><input type="date" id="holiday-until" min="${tomorrow}"></td></tr>
+        <tr><th>${esc(t("Réserve de la batterie pendant l'absence (facultatif)"))}</th><td><input type="number" id="holiday-reserve" min="0" max="100" placeholder="%"></td></tr>
+      </table>
+      <p><button id="holiday-start">${esc(t("Activer le mode absence"))}</button></p></div>`;
+  }
+
+  // 6. First-setup assistant and what the console detected.
+  _setup() {
+    const s = this._v4.setup;
+    if (!s) return `<div class="card">${this._v4Status("setup") || `<p>${esc(t("Chargement…"))}</p>`}</div>`;
+    const c = s.capabilities;
+    const done = s.steps.filter((x) => x.done).length;
+    return `<div class="card"><h2>${esc(t("Démarrage : {done} / {total} étapes", { done, total: s.steps.length }))}</h2>
+      <table>${s.steps.map((x) => `<tr><td>${x.done ? "✅" : "○"}</td><td>${esc(x.label)}</td></tr>`).join("")}</table>
+      ${s.hc_error ? `<p class="warn">${esc(s.hc_error)}</p>` : ""}
+      <p class="muted">${esc(t("Options de la console (téléphones, interrupteur de pause, heures creuses) : Paramètres › Appareils et services › Huawei Solar Console › Configurer. Tableau Énergie : Paramètres › Tableaux de bord › Énergie."))}</p></div>
+      <div class="card"><h2>${esc(t("Installation détectée"))}</h2><table>
+        ${this._row("Onduleur", c.model || "—")}
+        ${this._row("Raccordement", c.phases ? t("{n} phase(s)", { n: c.phases }) : "—")}
+        ${this._row("Batterie", c.battery ? t("oui") : t("non"))}
+        ${this._row("Optimiseurs", String(c.optimizers))}
+        ${this._row("Compteur Huawei (DTSU)", c.power_meter ? t("oui") : t("non"))}
+        ${this._row("Écriture des réglages", c.write_access ? t("oui") : t("non"))}
+      </table><p class="muted">${esc(t("Les onglets qui ne s'appliquent pas à ton installation sont masqués."))}</p></div>`;
+  }
+
+  _bindV4(root) {
+    // Load what the tab needs the first time it is shown.
+    const auto = { optimizers: ["diagnosis", "diagnosis"], health: ["health", "battery_health"], report: ["report", "report"] };
+    const need = auto[this._tab];
+    if (need && !this._v4[need[0]] && !this._v4.loading[need[0]] && !this._v4.errors[need[0]]) {
+      setTimeout(() => this._fetch(need[0], need[1], need[0] === "report" && this._month ? { month: this._month } : {}), 0);
+    }
+    root.getElementById("diag-run")?.addEventListener("click", () => this._fetch("diagnosis", "diagnosis"));
+    root.getElementById("health-snapshot")?.addEventListener("click", () =>
+      this._guard(async () => {
+        await this._hass.connection.sendMessagePromise({ type: `${DOMAIN}/battery_snapshot`, entry_id: this._info.entry_id });
+        this._v4.health = null;
+      })
+    );
+    root.getElementById("report-run")?.addEventListener("click", () => {
+      this._month = root.getElementById("report-month").value;
+      this._fetch("report", "report", this._month ? { month: this._month } : {});
+    });
+    root.getElementById("report-copy")?.addEventListener("click", async () => {
+      const text = this._reportText();
+      try {
+        await navigator.clipboard.writeText(text);
+        alert(t("Bilan copié."));
+      } catch (e) {
+        prompt(t("Copie ce texte :"), text);
+      }
+    });
+    root.querySelectorAll(".sim").forEach((f) =>
+      f.addEventListener("change", () => {
+        this._simDraft = { ...(this._simDraft || {}), [f.dataset.key]: f.value };
+      })
+    );
+    root.getElementById("sim-reset")?.addEventListener("click", () => {
+      this._simDraft = null;
+      this._v4.simulation = null;
+      this._render(true);
+    });
+    root.getElementById("sim-run")?.addEventListener("click", () => this._fetch("simulation", "simulate", { proposal: this._simProposal() }));
+    root.getElementById("sim-apply")?.addEventListener("click", () => {
+      const proposal = this._v4.simulation.proposal_values;
+      const lines = Object.entries(proposal).map(([k, v]) => {
+        const setting = this._info.settings.find((s) => s.key === k);
+        return `• ${this._label(setting)} : ${modeLabel(this._state(setting.entity_id)?.state)} → ${modeLabel(String(v))}`;
+      });
+      if (!confirm(`${t("Écrire dans l'onduleur ?")}\n\n${lines.join("\n")}\n\n${t("(une sauvegarde est faite avant)")}`)) return;
+      this._guard(async () => {
+        await this._hass.connection.sendMessagePromise({ type: `${DOMAIN}/apply_proposal`, entry_id: this._info.entry_id, proposal });
+        this._simDraft = null;
+        this._v4.simulation = null;
+      });
+    });
+    root.getElementById("holiday-start")?.addEventListener("click", () => {
+      const until = root.getElementById("holiday-until").value;
+      const reserve = root.getElementById("holiday-reserve").value;
+      const data = { config_entry_id: this._info.entry_id };
+      if (until) data.until = until;
+      if (reserve !== "") data.reserve_soc = Number(reserve);
+      const text = [
+        t("Activer le mode absence ?"),
+        "",
+        until ? t("Retour le {d} : réglages remis à 6 h.", { d: until }) : t("Sans date : il faudra l'arrêter à la main."),
+        reserve !== "" ? t("Réserve de la batterie : {n} %.", { n: reserve }) : "",
+        t("(une sauvegarde est faite avant)"),
+      ].filter(Boolean).join("\n");
+      if (!confirm(text)) return;
+      this._guard(() => this._call(DOMAIN, "start_holiday", data, true));
+    });
+    root.getElementById("holiday-stop")?.addEventListener("click", () => {
+      if (!confirm(t("Remettre les réglages d'avant le départ ? (environ 30 secondes)"))) return;
+      this._guard(() => this._call(DOMAIN, "stop_holiday", { config_entry_id: this._info.entry_id }, true));
+    });
+  }
+
   _bind() {
     const root = this.shadowRoot;
+    this._bindV4(root);
     root.querySelectorAll("nav button").forEach((b) =>
       b.addEventListener("click", () => {
         this._tab = b.dataset.tab;
@@ -687,7 +1044,12 @@ class HuaweiSolarConsolePanel extends HTMLElement {
     let body;
     if (this._error) body = `<div class="card"><p class="warn">${esc(this._error)}</p></div>`;
     else if (!this._info) body = `<div class="card"><p>${esc(t("Chargement…"))}</p></div>`;
-    else body = this[`_${this._tab}`]();
+    else {
+      // A tab hidden by model detection falls back to the identity tab.
+      const tab = TABS.find(([k]) => k === this._tab);
+      if (!tab || !this._tabAllowed(tab[2])) this._tab = "identity";
+      body = this[`_${this._tab}`]();
+    }
     this.shadowRoot.innerHTML = `
       <style>
         :host { display:block; padding:16px; color:var(--primary-text-color); background:var(--primary-background-color); min-height:100vh; box-sizing:border-box; font-family:var(--paper-font-body1_-_font-family, Roboto, sans-serif); }
@@ -720,7 +1082,7 @@ class HuaweiSolarConsolePanel extends HTMLElement {
         .busy { position:fixed; top:12px; right:16px; background:var(--primary-color); color:#fff; padding:6px 12px; border-radius:16px; }
       </style>
       <div class="toolbar"><ha-menu-button></ha-menu-button><h1>☀️ ${esc(t("Onduleur Huawei"))}</h1></div>
-      <nav>${TABS.map(([k, l]) => `<button data-tab="${k}" class="${k === this._tab ? "on" : ""}">${esc(t(l))}</button>`).join("")}</nav>
+      <nav>${TABS.filter(([, , need]) => this._tabAllowed(need)).map(([k, l]) => `<button data-tab="${k}" class="${k === this._tab ? "on" : ""}">${esc(t(l))}</button>`).join("")}</nav>
       ${this._busy ? `<div class="busy">${esc(t("Écriture en cours…"))}</div>` : ""}
       ${body}`;
     // Standard Home Assistant menu button (three bars): opens the sidebar, so
@@ -971,6 +1333,108 @@ const EN = {
   "Les cases cochées sont gardées dans ce navigateur, pour reprendre plus tard.": "Ticked boxes are kept in this browser, so you can resume later.",
   "Tout décocher": "Untick all",
   "Erreur : {msg}": "Error: {msg}",
+  // v0.4
+  "Assistant de démarrage": "Setup assistant",
+  "Calcul en cours…": "Calculating…",
+  "{ok} normal(aux), {warn} à surveiller, {bad} à vérifier.": "{ok} normal, {warn} to watch, {bad} to check.",
+  "Optimiseur": "Optimizer",
+  "{n} derniers jours": "Last {n} days",
+  "Par rapport à la médiane": "Compared with the median",
+  "D'habitude": "Usually",
+  "Diagnostic des panneaux": "Panel diagnosis",
+  "Chaque panneau est comparé aux autres, puis à sa place habituelle (4 semaines avant) : un panneau toujours à l'ombre reste normal, un panneau qui baisse est signalé. Vérification chaque soir à 20 h 30, avec une notification au plus une fois par semaine et par panneau.": "Each panel is compared with the others, then with its usual place (the 4 weeks before): a panel that is always in the shade stays normal, a panel that drops is flagged. Checked every evening at 20:30, with at most one notification per week and per panel.",
+  "Recalculer": "Recalculate",
+  "Pas encore de relevé : le premier est fait chaque jour à 12 h 30, ou maintenant avec le bouton.": "No record yet: one is taken every day at 12:30, or now with the button.",
+  "depuis le {d}": "since {d}",
+  "après 7 jours de relevés": "after 7 days of records",
+  "Santé": "Health",
+  "Cycles": "Cycles",
+  "Total déchargé": "Total discharged",
+  "Un relevé par jour à 12 h 30 (lecture directe de la batterie), gardé deux ans. Les cycles sont estimés : énergie déchargée ÷ capacité. Un module qui chauffe plus, se charge moins ou travaille moins que les autres est signalé.": "One record a day at 12:30 (direct battery read), kept for two years. Cycles are estimated: discharged energy ÷ capacity. A module that runs hotter, charges less or works less than the others is flagged.",
+  "Relever maintenant": "Record now",
+  "dont {p} en heures creuses": "{p} of it off-peak",
+  "Mois en cours : chiffres jusqu'à maintenant.": "Current month: figures up to now.",
+  "Compteurs du tableau Énergie de Home Assistant. Économies = énergie solaire utilisée sur place × prix moyen payé. Heures creuses : réglées dans les options de la console.": "Meters from Home Assistant's Energy dashboard. Savings = solar energy used at home × average price paid. Off-peak hours: set in the console options.",
+  "Copier le bilan (texte à partager)": "Copy the report (text to share)",
+  "Bilan du mois": "Monthly report",
+  "Afficher": "Show",
+  "Bilan solaire": "Solar report",
+  "Production solaire": "Solar production",
+  "Consommation de la maison": "Home consumption",
+  "Autoconsommation (solaire utilisé sur place)": "Self-consumption (solar used at home)",
+  "Autonomie (part non achetée)": "Self-sufficiency (share not bought)",
+  "Achetée au réseau": "Bought from the grid",
+  "Injectée au réseau": "Fed into the grid",
+  "Économies grâce au solaire": "Savings thanks to solar",
+  "oui": "yes",
+  "Journée type des {n} derniers jours : consommation {load}, production {pv}, batterie {cap}.": "Typical day over the last {n} days: consumption {load}, production {pv}, battery {cap}.",
+  "Actuel": "Current",
+  "Proposé": "Proposed",
+  "Écart": "Difference",
+  "Achat réseau / jour": "Grid purchase / day",
+  "dont heures creuses": "of which off-peak",
+  "dont heures pleines": "of which peak",
+  "Injection / jour": "Feed-in / day",
+  "Énergie fournie par la batterie": "Energy supplied by the battery",
+  "SOC mini / maxi": "SOC min / max",
+  "Coût approximatif / jour": "Approximate cost / day",
+  "Estimation simple, heure par heure, avec 90 % de rendement aller-retour : elle sert à comparer deux réglages, pas à prévoir la facture.": "Simple hour-by-hour estimate with 90 % round-trip efficiency: it compares two settings, it does not predict the bill.",
+  "Appliquer ces réglages": "Apply these settings",
+  "Simulateur": "Simulator",
+  "Change les valeurs de la colonne « Proposé », puis simule : rien n'est écrit dans l'onduleur avant le bouton « Appliquer ».": "Change the values in the \"Proposed\" column, then simulate: nothing is written to the inverter before the \"Apply\" button.",
+  "Réglage": "Setting",
+  "Simuler": "Simulate",
+  "Revenir aux valeurs actuelles": "Back to current values",
+  "Mode absence actif": "Holiday mode on",
+  "le {d} à 6 h (réglages remis automatiquement)": "on {d} at 6:00 (settings restored automatically)",
+  "pas de date : à arrêter à la main": "no date: stop it by hand",
+  "inchangée": "unchanged",
+  "en pause, relancée au retour": "paused, resumed on return",
+  "non concernée": "not involved",
+  "Je suis rentré : tout remettre comme avant": "I'm back: restore everything",
+  "Mode absence / vacances": "Holiday mode",
+  "En un clic avant de partir :": "One click before leaving:",
+  "sauvegarde de tous les réglages ;": "all settings are saved;",
+  "pause de la gestion automatique (si tu en as une) ;": "your automation is paused (if you have one);",
+  "arrêt de la charge forcée et de la charge depuis le réseau : la maison consomme peu, le soleil suffit ;": "forced charging and grid charging stop: the home uses little, the sun is enough;",
+  "en option, une réserve plus haute dans la batterie (coupure de courant) ;": "optionally, a higher battery reserve (power cut);",
+  "au retour (à 6 h le jour choisi, ou avec le bouton) : tout est remis comme avant et vérifié.": "on return (at 6:00 on the chosen day, or with the button): everything is put back and checked.",
+  "Date de retour": "Return date",
+  "Réserve de la batterie pendant l'absence (facultatif)": "Battery reserve while away (optional)",
+  "Activer le mode absence": "Start holiday mode",
+  "Démarrage : {done} / {total} étapes": "Getting started: {done} / {total} steps",
+  "Options de la console (téléphones, interrupteur de pause, heures creuses) : Paramètres › Appareils et services › Huawei Solar Console › Configurer. Tableau Énergie : Paramètres › Tableaux de bord › Énergie.": "Console options (phones, pause switch, off-peak hours): Settings › Devices & services › Huawei Solar Console › Configure. Energy dashboard: Settings › Dashboards › Energy.",
+  "Installation détectée": "Detected installation",
+  "{n} phase(s)": "{n} phase(s)",
+  "Les onglets qui ne s'appliquent pas à ton installation sont masqués.": "Tabs that do not apply to your installation are hidden.",
+  "Bilan copié.": "Report copied.",
+  "Copie ce texte :": "Copy this text:",
+  "Activer le mode absence ?": "Start holiday mode?",
+  "Retour le {d} : réglages remis à 6 h.": "Return on {d}: settings restored at 6:00.",
+  "Sans date : il faudra l'arrêter à la main.": "No date: you will have to stop it by hand.",
+  "Réserve de la batterie : {n} %.": "Battery reserve: {n} %.",
+  "Remettre les réglages d'avant le départ ? (environ 30 secondes)": "Restore the settings from before leaving? (about 30 seconds)",
+  "Santé (SOH)": "Health (SOH)",
+  "Cycles complets équivalents": "Equivalent full cycles",
+  "Cycles par mois": "Cycles per month",
+  "Écart de charge entre modules": "Charge difference between modules",
+  "Écart de température entre modules": "Temperature difference between modules",
+  "Écart d'usure (énergie déchargée)": "Wear difference (energy discharged)",
+  "Relevés depuis": "Records since",
+  "Batterie : chargée / déchargée": "Battery: charged / discharged",
+  "Coût des achats": "Purchase cost",
+  "Prix moyen payé": "Average price paid",
+  "Revente": "Feed-in income",
+  "Depuis": "Since",
+  "Retour prévu": "Planned return",
+  "Réserve de la batterie": "Battery reserve",
+  "Gestion automatique": "Automation",
+  "Sauvegarde d'avant le départ": "Backup from before leaving",
+  "Raccordement": "Grid connection",
+  "Compteur Huawei (DTSU)": "Huawei meter (DTSU)",
+  "Écriture des réglages": "Settings writable",
+  "Santé batterie": "Battery health",
+  "Absence": "Holiday",
 };
 
 const RESET_STEPS_EN = [

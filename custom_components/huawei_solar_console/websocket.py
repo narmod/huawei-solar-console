@@ -39,6 +39,8 @@ def async_register(hass: HomeAssistant) -> None:
     websocket_api.async_register_command(hass, ws_battery)
     websocket_api.async_register_command(hass, ws_alarm_history)
     websocket_api.async_register_command(hass, ws_clock)
+    for command in (ws_diagnosis, ws_battery_health, ws_battery_snapshot, ws_report, ws_simulate, ws_apply_proposal, ws_setup_status):
+        websocket_api.async_register_command(hass, command)
 
 
 async def _run(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any], method: str, *args: Any) -> None:
@@ -47,7 +49,9 @@ async def _run(hass: HomeAssistant, connection: websocket_api.ActiveConnection, 
 
     try:
         console = get_console(hass, msg.get("entry_id"))
-        connection.send_result(msg["id"], await getattr(console, method)(*args))
+        # "insights.async_x" targets the v0.4 features object.
+        target = console.insights if method.startswith("insights.") else console
+        connection.send_result(msg["id"], await getattr(target, method.removeprefix("insights."))(*args))
     except HomeAssistantError as err:
         connection.send_error(msg["id"], "read_failed", str(err))
 
@@ -119,6 +123,8 @@ def ws_info(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg
             "notify_targets": console.notify_targets,
             "notify_external": console.notify_external,
             "expert_mode": console.expert_mode,
+            "holiday": console.insights.holiday if console.insights else None,
+            "hc_periods": console.insights.hc_text if console.insights else "",
             "journal": list(reversed(console.journal[-JOURNAL_SHOWN:])),
             "inverter": _device(hass, resolved.inverter_device_id),
             "battery": _device(hass, resolved.battery_device_id),
@@ -144,3 +150,59 @@ def ws_info(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg
             ],
         },
     )
+
+
+# ---------------------------------------------------------------- v0.4 commands
+
+
+def _simple(name: str, method: str, extra: dict | None = None, args: tuple[str, ...] = ()):
+    """Build a read command "huawei_solar_console/<name>" calling Insights.<method>."""
+
+    @websocket_api.require_admin
+    @websocket_api.websocket_command(
+        {vol.Required("type"): f"huawei_solar_console/{name}", vol.Optional("entry_id"): str, **(extra or {})}
+    )
+    @websocket_api.async_response
+    async def handler(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]) -> None:
+        await _run(hass, connection, msg, f"insights.{method}", *(msg.get(a) for a in args))
+
+    return handler
+
+
+_PROPOSAL = vol.Schema(
+    {
+        vol.Optional("working_mode"): str,
+        vol.Optional("charge_from_grid"): vol.In(["on", "off"]),
+        vol.Optional("discharging_cutoff_soc"): vol.All(vol.Coerce(float), vol.Range(min=0, max=100)),
+        vol.Optional("charging_cutoff_soc"): vol.All(vol.Coerce(float), vol.Range(min=0, max=100)),
+        vol.Optional("grid_charge_cutoff_soc"): vol.All(vol.Coerce(float), vol.Range(min=0, max=100)),
+        vol.Optional("grid_charging_power"): vol.All(vol.Coerce(float), vol.Range(min=0)),
+        vol.Optional("max_discharging_power"): vol.All(vol.Coerce(float), vol.Range(min=0)),
+    }
+)
+
+ws_diagnosis = _simple("diagnosis", "async_optimizer_diagnosis")
+ws_battery_health = _simple("battery_health", "async_battery_health")
+ws_battery_snapshot = _simple("battery_snapshot", "async_take_snapshot")
+ws_report = _simple("report", "async_monthly_report", {vol.Optional("month"): vol.Match(r"^\d{4}-\d{2}$")}, ("month",))
+ws_simulate = _simple("simulate", "async_simulate", {vol.Required("proposal"): _PROPOSAL}, ("proposal",))
+ws_setup_status = _simple("setup_status", "async_setup_status")
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command(
+    {vol.Required("type"): "huawei_solar_console/apply_proposal", vol.Optional("entry_id"): str, vol.Required("proposal"): _PROPOSAL}
+)
+@websocket_api.async_response
+async def ws_apply_proposal(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]) -> None:
+    """The only write command here: backup, then the changed settings (journaled)."""
+    from homeassistant.core import Context  # noqa: PLC0415
+
+    from . import get_console  # noqa: PLC0415
+
+    try:
+        console = get_console(hass, msg.get("entry_id"))
+        context = Context(user_id=connection.user.id if connection.user else None)
+        connection.send_result(msg["id"], await console.insights.async_apply_proposal(msg["proposal"], context))
+    except HomeAssistantError as err:
+        connection.send_error(msg["id"], "write_failed", str(err))

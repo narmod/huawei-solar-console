@@ -228,3 +228,44 @@ expert_battery_write:
       example: "J'AI COMPRIS"
       selector:
         text:
+
+start_holiday:
+  fields:
+    config_entry_id:
+      selector:
+        config_entry:
+          integration: huawei_solar_console
+    until:
+      selector:
+        date:
+    reserve_soc:
+      selector:
+        number:
+          min: 0
+          max: 100
+          unit_of_measurement: "%"
+
+stop_holiday:
+  fields:
+    config_entry_id:
+      selector:
+        config_entry:
+          integration: huawei_solar_console
+
+battery_snapshot:
+  fields:
+    config_entry_id:
+      selector:
+        config_entry:
+          integration: huawei_solar_console
+
+monthly_report:
+  fields:
+    config_entry_id:
+      selector:
+        config_entry:
+          integration: huawei_solar_console
+    month:
+      example: "2026-12"
+      selector:
+        text:

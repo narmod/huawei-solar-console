@@ -23,10 +23,14 @@
           "pause_entity": "Interrupteur de la gestion automatique (facultatif)",
           "notify_targets": "Envoyer les notifications vers (téléphones…)",
           "notify_external_changes": "Prévenir quand un réglage change hors Home Assistant (FusionSolar, app SUN2000)",
-          "expert_mode": "Mode expert : déclarer une nouvelle batterie depuis Home Assistant (expérimental)"
+          "expert_mode": "Mode expert : déclarer une nouvelle batterie depuis Home Assistant (expérimental)",
+          "hc_periods": "Heures creuses (facultatif), ex. 00:56-06:56, 14:56-16:56"
         },
         "description": "Interrupteur mis en pause pendant une restauration, et services de notification pour les alarmes, les optimiseurs hors ligne et les changements faits hors Home Assistant."
       }
+    },
+    "error": {
+      "bad_hc_periods": "Heures creuses au mauvais format : HH:MM-HH:MM séparées par des virgules."
     }
   },
   "entity": {
@@ -265,6 +269,58 @@
         "confirmation": {
           "name": "Confirmation",
           "description": "Tape J'AI COMPRIS."
+        }
+      }
+    },
+    "start_holiday": {
+      "name": "Activer le mode absence",
+      "description": "Sauvegarde les réglages, met la gestion automatique en pause, coupe la charge depuis le réseau et peut relever la réserve de la batterie. Tout est remis à 6 h le jour du retour.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Console",
+          "description": "À préciser seulement s'il y a plusieurs onduleurs."
+        },
+        "until": {
+          "name": "Date de retour",
+          "description": "Les réglages d'avant sont restaurés ce jour-là à 6 h. Sans date, il faut arrêter le mode absence à la main."
+        },
+        "reserve_soc": {
+          "name": "Réserve de la batterie",
+          "description": "SOC de fin de décharge pendant l'absence (facultatif)."
+        }
+      }
+    },
+    "stop_holiday": {
+      "name": "Arrêter le mode absence",
+      "description": "Restaure les réglages d'avant le départ et relance la gestion automatique.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Console",
+          "description": "À préciser seulement s'il y a plusieurs onduleurs."
+        }
+      }
+    },
+    "battery_snapshot": {
+      "name": "Relever la santé de la batterie",
+      "description": "Lit la batterie maintenant et garde le relevé du jour (fait aussi tous les jours à 12 h 30).",
+      "fields": {
+        "config_entry_id": {
+          "name": "Console",
+          "description": "À préciser seulement s'il y a plusieurs onduleurs."
+        }
+      }
+    },
+    "monthly_report": {
+      "name": "Bilan du mois",
+      "description": "Production, autoconsommation, achats et économies d'un mois, d'après le tableau Énergie.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Console",
+          "description": "À préciser seulement s'il y a plusieurs onduleurs."
+        },
+        "month": {
+          "name": "Mois",
+          "description": "Au format AAAA-MM. Par défaut : le mois en cours."
         }
       }
     }

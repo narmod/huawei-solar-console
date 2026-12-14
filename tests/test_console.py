@@ -276,3 +276,56 @@ def test_clock_from_raw_utc_and_local() -> None:
     assert basis == "local" and abs(drift + 2) < 1
     # Unreadable clock.
     assert clock_from_raw(None, 60, now) == (None, None, None)
+
+
+async def test_holiday_mode_round_trip(hass: HomeAssistant) -> None:
+    """Holiday: backup, pause, grid charge off, reserve; then everything back."""
+    from datetime import timedelta
+
+    import pytest
+    from homeassistant.exceptions import ServiceValidationError
+    from homeassistant.util import dt as dt_util
+
+    from custom_components.huawei_solar_console.insights import Insights
+
+    console = Console(hass, "console1", _setup_registry(hass), "input_boolean.auto")
+    await console.async_load()
+    console.insights = Insights(console)
+    await console.insights.async_load()
+    hass.states.async_set("input_boolean.auto", "on")
+    resolved = console.resolved()
+
+    async def record(call: ServiceCall) -> None:
+        if call.domain == "number":
+            hass.states.async_set(call.data["entity_id"], str(call.data["value"]))
+        elif call.domain == "select":
+            hass.states.async_set(call.data["entity_id"], call.data["option"])
+        elif call.service in ("turn_on", "turn_off"):
+            hass.states.async_set(call.data["entity_id"], "on" if call.service == "turn_on" else "off")
+
+    for domain, service in (
+        ("number", "set_value"), ("select", "select_option"), ("switch", "turn_on"), ("switch", "turn_off"),
+        ("input_boolean", "turn_on"), ("input_boolean", "turn_off"), ("huawei_solar", "stop_forcible_charge"),
+    ):
+        hass.services.async_register(domain, service, record)
+
+    with pytest.raises(ServiceValidationError):
+        await console.insights.async_start_holiday(dt_util.now().date(), None)
+
+    until = dt_util.now().date() + timedelta(days=10)
+    holiday = await console.insights.async_start_holiday(until, 50)
+    assert holiday["paused"] is True
+    assert hass.states.get("input_boolean.auto").state == "off"
+    assert hass.states.get(resolved.settings["charge_from_grid"]).state == "off"
+    assert hass.states.get(resolved.settings["discharging_cutoff_soc"]).state == "50.0"
+    assert console.backups[-1]["settings"]["charge_from_grid"] == "on"
+    assert console.insights._holiday_timer is not None  # noqa: SLF001
+
+    with patch.object(console_mod, "PAUSE_SETTLE_SECONDS", 0), patch.object(console_mod, "VERIFY_DELAY_SECONDS", 0):
+        result = await console.insights.async_stop_holiday()
+    assert set(result["written"]) == {"charge_from_grid", "discharging_cutoff_soc"}
+    assert hass.states.get("input_boolean.auto").state == "on"
+    assert console.insights.holiday is None
+    assert console.insights._holiday_timer is None  # noqa: SLF001
+    labels = [j["label"] for j in console.journal]
+    assert any("absence" in label.lower() or "holiday" in label.lower() for label in labels)

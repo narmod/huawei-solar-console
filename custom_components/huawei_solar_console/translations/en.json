@@ -23,10 +23,14 @@
           "pause_entity": "Automatic control switch (optional)",
           "notify_targets": "Send notifications to (phones…)",
           "notify_external_changes": "Warn when a setting changes outside Home Assistant (FusionSolar, SUN2000 app)",
-          "expert_mode": "Expert mode: declare a new battery from Home Assistant (experimental)"
+          "expert_mode": "Expert mode: declare a new battery from Home Assistant (experimental)",
+          "hc_periods": "Off-peak hours (optional), e.g. 00:56-06:56, 14:56-16:56"
         },
         "description": "Switch paused during a restore, and notify services for alarms, offline optimizers and changes made outside Home Assistant."
       }
+    },
+    "error": {
+      "bad_hc_periods": "Off-peak hours in the wrong format: HH:MM-HH:MM separated by commas."
     }
   },
   "entity": {
@@ -265,6 +269,58 @@
         "confirmation": {
           "name": "Confirmation",
           "description": "Type J'AI COMPRIS."
+        }
+      }
+    },
+    "start_holiday": {
+      "name": "Start holiday mode",
+      "description": "Saves the settings, pauses the automation, turns grid charging off and can raise the battery reserve. Everything is restored at 6:00 on the return day.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Console",
+          "description": "Only needed when there are several inverters."
+        },
+        "until": {
+          "name": "Return date",
+          "description": "The previous settings are restored that day at 6:00. Without a date, stop the holiday mode by hand."
+        },
+        "reserve_soc": {
+          "name": "Battery reserve",
+          "description": "End-of-discharge SOC while away (optional)."
+        }
+      }
+    },
+    "stop_holiday": {
+      "name": "Stop holiday mode",
+      "description": "Restores the settings from before leaving and resumes the automation.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Console",
+          "description": "Only needed when there are several inverters."
+        }
+      }
+    },
+    "battery_snapshot": {
+      "name": "Record battery health",
+      "description": "Reads the battery now and keeps today's record (also done every day at 12:30).",
+      "fields": {
+        "config_entry_id": {
+          "name": "Console",
+          "description": "Only needed when there are several inverters."
+        }
+      }
+    },
+    "monthly_report": {
+      "name": "Monthly report",
+      "description": "Production, self-consumption, purchases and savings for a month, from the Energy dashboard.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Console",
+          "description": "Only needed when there are several inverters."
+        },
+        "month": {
+          "name": "Month",
+          "description": "As YYYY-MM. Default: the current month."
         }
       }
     }

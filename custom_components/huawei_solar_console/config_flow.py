@@ -10,8 +10,11 @@ from homeassistant.config_entries import ConfigEntry, ConfigFlow, ConfigFlowResu
 from homeassistant.core import callback
 from homeassistant.helpers import selector
 
+from .analysis import parse_hc_periods
+
 from .const import (
     CONF_EXPERT_MODE,
+    CONF_HC_PERIODS,
     CONF_HUAWEI_ENTRY_ID,
     CONF_NOTIFY_EXTERNAL,
     CONF_NOTIFY_TARGETS,
@@ -65,8 +68,13 @@ class HuaweiSolarConsoleOptionsFlow(OptionsFlow):
     """Pause switch for restores, and where to send notifications."""
 
     async def async_step_init(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        errors: dict[str, str] = {}
         if user_input is not None:
-            return self.async_create_entry(data=user_input)
+            _, problem = parse_hc_periods(user_input.get(CONF_HC_PERIODS, ""))
+            if problem:
+                errors[CONF_HC_PERIODS] = "bad_hc_periods"
+            else:
+                return self.async_create_entry(data=user_input)
         options = self.config_entry.options
         current = options.get(CONF_PAUSE_ENTITY, self.config_entry.data.get(CONF_PAUSE_ENTITY))
         # Phones (mobile_app_*) and any other notify service; the generic ones are left out.
@@ -91,10 +99,15 @@ class HuaweiSolarConsoleOptionsFlow(OptionsFlow):
                 vol.Optional(
                     CONF_NOTIFY_EXTERNAL, default=options.get(CONF_NOTIFY_EXTERNAL, False)
                 ): selector.BooleanSelector(),
+                # Off-peak hours (monthly report, simulator), e.g. "00:56-06:56, 14:56-16:56".
+                vol.Optional(
+                    CONF_HC_PERIODS,
+                    description={"suggested_value": options.get(CONF_HC_PERIODS, "")},
+                ): selector.TextSelector(),
                 # Expert mode: declaring a new battery from Home Assistant. Off by default.
                 vol.Optional(
                     CONF_EXPERT_MODE, default=options.get(CONF_EXPERT_MODE, False)
                 ): selector.BooleanSelector(),
             }
         )
-        return self.async_show_form(step_id="init", data_schema=schema)
+        return self.async_show_form(step_id="init", data_schema=schema, errors=errors)
