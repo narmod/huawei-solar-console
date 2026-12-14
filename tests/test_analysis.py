@@ -206,3 +206,12 @@ def test_no_discharge_while_charging_from_grid():
     first = day["hours"][1]  # first full off-peak hour, battery not full yet
     assert first["soc"] < 95
     assert first["discharge"] == 0 and first["import"] >= 0.5  # the home runs on the grid
+
+
+def test_simulate_cost_uses_hourly_prices():
+    prices = [0.1] * 7 + [0.2] * 17
+    settings = analysis.SimSettings(capacity_kwh=0.001, discharge_cutoff_soc=0)
+    result = analysis.simulate(LOAD, PV, settings, hourly_price=prices)
+    expected = sum(h["import"] * p for h, p in zip(result["hours"], prices))
+    assert abs(result["cost"] - expected) < 0.01
+    assert analysis.simulate(LOAD, PV, settings)["cost"] is None

@@ -413,10 +413,11 @@ def simulate_day(load: list[float], pv: list[float], s: SimSettings, start_soc: 
             soc_kwh += charged * BATTERY_EFFICIENCY
             exported = net - charged
         else:
-            # While the battery charges from the grid, the home runs on the grid
-            # too: the battery does not discharge during that share of the hour.
+            # During the grid charging hours the home runs on the grid: the
+            # battery does not discharge then, even once it is full (it would
+            # otherwise empty and refill itself in the same hour).
             # In TOU mode, discharging is also blocked in the charge periods.
-            charging_share = grid_share if soc_kwh < grid_ceiling else 0.0
+            charging_share = grid_share
             tou_share = s.grid_charge_hours[hour] if s.tou_mode else 0.0
             can_discharge = 1.0 - max(charging_share, tou_share)
             discharged = max(min(-net, s.max_discharge_kw * can_discharge, (soc_kwh - floor) * BATTERY_EFFICIENCY), 0.0)
@@ -447,6 +448,7 @@ def simulate(
     settings: SimSettings,
     hc_periods: list[tuple[int, int]] | None = None,
     days: int = 4,
+    hourly_price: list[float | None] | None = None,
 ) -> dict:
     """Run a few identical days so the battery reaches its usual level, keep the last.
 
@@ -461,7 +463,15 @@ def simulate(
     hours = day["hours"]
     imports = [(h["hour"], h["import"]) for h in hours]
     hc, hp = split_hc(imports, hc_periods or [])
+    # Cost with the price of each hour of the day (off-peak and peak differ),
+    # when it is known.
+    cost = (
+        sum(h["import"] * p for h, p in zip(hours, hourly_price) if p is not None)
+        if hourly_price and all(p is not None for p in hourly_price)
+        else None
+    )
     return {
+        "cost": cost,
         "import": sum(h["import"] for h in hours),
         "import_hc": hc if hc_periods else None,
         "import_hp": hp if hc_periods else None,

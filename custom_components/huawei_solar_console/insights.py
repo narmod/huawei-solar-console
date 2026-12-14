@@ -147,6 +147,19 @@ class Insights:
             ]
         return result
 
+    async def _hourly_raw(self, statistic_ids: list[str], start: datetime, end: datetime) -> dict[str, list[tuple[datetime, float]]]:
+        """Hourly change of statistics in their own unit (money for cost statistics)."""
+        from homeassistant.components.recorder import get_instance  # noqa: PLC0415
+        from homeassistant.components.recorder.statistics import statistics_during_period  # noqa: PLC0415
+
+        rows = await get_instance(self.hass).async_add_executor_job(
+            statistics_during_period, self.hass, start, end, set(statistic_ids), "hour", None, {"change"}
+        )
+        return {
+            statistic_id: [(dt_util.utc_from_timestamp(r["start"]), float(r.get("change") or 0.0)) for r in items]
+            for statistic_id, items in rows.items()
+        }
+
     async def energy_sources(self) -> dict[str, Any]:
         """Meters and prices from HA's Energy dashboard (both storage formats)."""
         try:
@@ -409,27 +422,39 @@ class Insights:
         hours_hc = [hc_fraction(h, hc) for h in range(24)]
         grid_hours = hours_tou if mode.startswith("time_of_use") else hours_hc
         sources = await self.energy_sources()
-        # Average price actually paid over the same days (cost / energy bought),
-        # else the current price of the Energy dashboard.
+        # Price actually paid for each hour of the day over the same days
+        # (hourly cost / hourly energy bought): off-peak and peak hours get
+        # their own price. Else the current price of the Energy dashboard.
         price = sources["import_price"]
+        hourly_price: list[float | None] | None = None
         if sources["import_cost"]:
             tz = dt_util.get_default_time_zone()
             end = datetime.combine(dt_util.now().date(), time(), tz)
             start = end - timedelta(days=SIM_PROFILE_DAYS)
-            cost = sum([c for i in sources["import_cost"] if (c := await self._change(i, start, end)) is not None])
-            bought = sum([e for i in sources["grid_import"] if (e := await self._change(i, start, end)) is not None])
-            if cost > 0 and bought > 0:
-                price = cost / bought
+            costs = await self._hourly_raw(sources["import_cost"], start, end)
+            energy = await self._hourly(sources["grid_import"], start, end)
+            cost_h, kwh_h = [0.0] * 24, [0.0] * 24
+            for rows in costs.values():
+                for when, value in rows:
+                    cost_h[when.astimezone(tz).hour] += value
+            for rows in energy.values():
+                for when, value in rows:
+                    kwh_h[when.astimezone(tz).hour] += value
+            if sum(kwh_h) > 0 and sum(cost_h) > 0:
+                price = sum(cost_h) / sum(kwh_h)
+                # An hour with almost no purchase has no reliable price: use the average.
+                hourly_price = [cost_h[h] / kwh_h[h] if kwh_h[h] > 0.5 else price for h in range(24)]
         results = {}
         for name, overrides in (("current", None), ("proposal", proposal)):
             settings = sim_settings_from(current, capacity, grid_hours, overrides)
-            results[name] = simulate(load, pv, settings, hc)
+            results[name] = simulate(load, pv, settings, hc, hourly_price=hourly_price)
         return {
             "days": days,
             "capacity_kwh": capacity,
             "load_kwh": sum(load),
             "pv_kwh": sum(pv),
             "price": price,
+            "hourly_price": [round(p, 4) for p in hourly_price] if hourly_price else None,
             "currency": self.hass.config.currency,
             "current": results["current"],
             "proposal": results["proposal"],

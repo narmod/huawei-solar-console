@@ -717,7 +717,8 @@ class HuaweiSolarConsolePanel extends HTMLElement {
     if (sim) {
       const c = sim.current, p = sim.proposal;
       const diff = (a, b) => (b - a >= 0 ? "+" : "") + (b - a).toFixed(2);
-      const cost = (x) => (sim.price ? this._money(x.import * sim.price) : "—");
+      // Cost with the price of each hour when known (off-peak / peak), else the average price.
+      const cost = (x) => (x.cost !== null && x.cost !== undefined ? this._money(x.cost) : sim.price ? this._money(x.import * sim.price) : "—");
       result += `<p class="muted">${esc(t("Journée type des {n} derniers jours : consommation {load}, production {pv}, batterie {cap}.", { n: sim.days, load: this._kwh(sim.load_kwh), pv: this._kwh(sim.pv_kwh), cap: this._kwh(sim.capacity_kwh) }))}</p>
         ${sim.note ? `<p class="warn">${esc(sim.note)}</p>` : ""}
         <table class="grid"><tr><th></th><th>${esc(t("Actuel"))}</th><th>${esc(t("Proposé"))}</th><th>${esc(t("Écart"))}</th></tr>
